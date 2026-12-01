@@ -1,0 +1,35 @@
+{
+  "name": "pack-it-right-rn",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-orders.mjs"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "~58.1.0",
+    "expo-audio": "~58.0.12",
+    "expo-dev-client": "~58.0.22",
+    "expo-haptics": "~58.0.8",
+    "expo-splash-screen": "~58.0.15",
+    "lucide-react-native": "1.71.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-google-mobile-ads": "^17.4.0",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  },
+  "private": true,
+  "engines": {
+    "node": "^22.15.0 || >=24.3.0"
+  }
+}
