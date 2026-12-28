@@ -50,4 +50,4 @@ Before a revenue build, configure the production AdMob app and ad-unit IDs, add 
 
 ## Play Store assets
 
-Upload `play-store/icon.png` as the 512 × 512 app icon. The screenshots in `play-store/screenshots` still show the look of version 1.0.0, as do the launcher icon and splash. Replace them before a release.
+Upload `play-store/icon.png` as the 512 × 512 app icon. The screenshots in `play-store/screenshots` still show the look of version 1.0.0. Replace them before a release.

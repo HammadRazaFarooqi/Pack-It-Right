@@ -5,12 +5,13 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#EBE4D7",
+    "backgroundColor": "#17a99c",
     "android": {
       "package": "com.packitright.grocerybag",
       "adaptiveIcon": {
         "foregroundImage": "./assets/branding/adaptive-icon.png",
-        "backgroundColor": "#052c1d"
+        "backgroundImage": "./assets/branding/adaptive-background.png",
+        "backgroundColor": "#17a99c"
       }
     },
     "ios": {
@@ -21,10 +22,10 @@
       [
         "expo-splash-screen",
         {
-          "image": "./play-store/icon.png",
-          "imageWidth": 184,
+          "image": "./assets/branding/splash.png",
+          "imageWidth": 288,
           "resizeMode": "contain",
-          "backgroundColor": "#052c1d"
+          "backgroundColor": "#17a99c"
         }
       ],
       [

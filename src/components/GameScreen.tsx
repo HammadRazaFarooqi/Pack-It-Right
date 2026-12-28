@@ -399,7 +399,7 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
                   <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="Start this order over" onPress={() => restart(0, HINTS_PER_ORDER)} testID="restart" />
                   <View style={{ flexDirection: 'row', gap: 12 }}>
                     <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="Settings" onPress={onSettings} style={{ flex: 1 }} />
-                    <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="All shops" onPress={onHome} style={{ flex: 1 }} testID="home" />
+                    <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="Home" onPress={onHome} style={{ flex: 1 }} testID="home" />
                   </View>
                 </Sheet>
               </>

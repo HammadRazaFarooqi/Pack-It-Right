@@ -7,14 +7,15 @@ import { applyBagExtra, applyBagText, applyCustomBagColor, applyUnlockTheme, can
 import { getOrder } from './src/domain/endless';
 import type { Order } from './src/domain/endless';
 import { PER_SHOP } from './src/domain/levels';
-import { applyWin, DEFAULT_PROGRESS } from './src/domain/progress';
+import { applyWin, DEFAULT_PROGRESS, nextOrderNumber } from './src/domain/progress';
 import type { OrderSave, PlayerProgress } from './src/domain/progress';
 import { BagStudio } from './src/components/BagStudio';
 import { GameScreen } from './src/components/GameScreen';
 import { HomeBanner } from './src/components/HomeBanner';
 import { HomeScreen } from './src/components/HomeScreen';
-import { LaunchLoading, StoreOpening } from './src/components/LaunchScreens';
+import { LaunchLoading, LOADING_MS, StoreOpening } from './src/components/LaunchScreens';
 import { SettingsModal } from './src/components/SettingsModal';
+import { ShopMap } from './src/components/ShopMap';
 import { ShopOpening } from './src/components/ShopOpening';
 import { WinScreen } from './src/components/WinScreen';
 import type { Win } from './src/components/WinScreen';
@@ -29,7 +30,7 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 const NAME_AFTER = 3;
 
 type Screen =
-  | { name: 'home' }
+  | { name: 'home' | 'map' }
   | { name: 'opening' | 'game'; order: Order; save: OrderSave | null; id: number }
   | { name: 'win'; order: Order; win: Win }
   | { name: 'naming'; next: number };
@@ -69,16 +70,14 @@ function Game() {
 
   useEffect(() => {
     let mounted = true;
-    void Promise.all([loadProgress(), loadOrder()]).then(([saved, order]) => {
+    void Promise.all([loadProgress(), loadOrder(), new Promise((resolve) => { setTimeout(resolve, LOADING_MS); })]).then(([saved, order]) => {
       if (!mounted) return;
       savedOrder.current = order;
       setProgress(saved);
-      // A new player starts packing straight away.
-      if (!saved.stars.length && !order) play(1, []);
       setLoaded(true);
     });
     return () => { mounted = false; };
-  }, [play]);
+  }, []);
 
   useEffect(() => { if (loaded) soundEngine.configure(progress.settings); }, [loaded, progress.settings]);
   useEffect(() => { if (loaded) void saveProgress(progress); }, [loaded, progress]);
@@ -173,8 +172,8 @@ function Game() {
 
   const ready = loaded && (fontsReady || !!fontError);
   // The strips behind the status bar and the navigation bar continue the screen's own colours.
-  const shop = shopFor('order' in screen ? pageOf(screen.order.number) : 0);
-  const [above, below] = !ready ? ['#052c1d', '#052c1d'] : screen.name === 'game' ? [shop.edge, '#ffd9a0']
+  const shop = shopFor(pageOf('order' in screen ? screen.order.number : savedOrder.current?.number ?? nextOrderNumber(progress.stars)));
+  const [above, below] = !ready ? ['#17a99c', '#17a99c'] : screen.name === 'game' || screen.name === 'home' ? [shop.edge, '#ffd9a0']
     : screen.name === 'opening' ? [shop.edge, shop.deep] : screen.name === 'win' ? ['#17a99c', '#fff6e6']
     : screen.name === 'naming' ? ['#17a99c', '#17a99c'] : ['#12444a', '#12444a'];
 
@@ -187,9 +186,13 @@ function Game() {
           <>
             <HomeScreen progress={progress} savedNumber={savedOrder.current?.number ?? null}
               bonusAvailable={canClaimDailyBonus(progress.dailyBonusDay, today)} bonusBusy={adBusy} onDailyBonus={claimDaily}
-              onPlay={(number) => play(number, progress.stars)} onStudio={() => setShowStudio(true)} onSettings={() => setShowSettings(true)} />
+              onPlay={(number) => play(number, progress.stars)} onShops={() => setScreen({ name: 'map' })} onStudio={() => setShowStudio(true)} onSettings={() => setShowSettings(true)} />
             <HomeBanner />
           </>
+        )}
+        {ready && screen.name === 'map' && (
+          <ShopMap progress={progress} savedNumber={savedOrder.current?.number ?? null}
+            onPlay={(number) => play(number, progress.stars)} onHome={() => setScreen({ name: 'home' })} />
         )}
         {ready && screen.name === 'opening' && (
           <ShopOpening page={pageOf(screen.order.number)} who={screen.order.level.who} onOpen={() => setScreen({ ...screen, name: 'game' })} />

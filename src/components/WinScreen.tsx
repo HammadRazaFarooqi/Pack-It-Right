@@ -64,7 +64,7 @@ export function WinScreen({ order, win, progress, busy, onNext, onReplay, onHome
             <Chunky label={opens && page < SHOPS.length - 1 ? 'See the new shop' : 'Next customer'} disabled={busy} onPress={onNext} testID="next" />
             <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
               <Chunky tone="gold" font="black" size={18} height={50} radius={20} label="Play it again" disabled={busy} onPress={onReplay} style={{ flex: 1 }} testID="replay" />
-              <Chunky tone="gold" font="black" size={18} height={50} radius={20} label="All shops" disabled={busy} onPress={onHome} style={{ flex: 1 }} testID="shops" />
+              <Chunky tone="gold" font="black" size={18} height={50} radius={20} label="Home" disabled={busy} onPress={onHome} style={{ flex: 1 }} testID="win-home" />
             </View>
           </Sheet>
         </>
