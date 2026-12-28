@@ -1,8 +1,9 @@
 import React from 'react';
 import { expo } from '../../app.json';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Accessibility,
+  ExternalLink,
   Hand,
   Music,
   Smartphone,
@@ -10,6 +11,8 @@ import {
   X,
 } from 'lucide-react-native';
 import type { SettingsState } from '../domain/progress';
+
+const LEGAL_SITE = 'https://pack-it-right-legal.vercel.app';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -85,6 +88,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </ScrollView>
 
           <View style={styles.credits}>
+            <View style={styles.links}>
+              <LegalLink label="Privacy Policy" page="privacy" />
+              <LegalLink label="Terms & Conditions" page="terms" />
+            </View>
             <Text style={styles.creditName}>Developed by Agile Byte Solutions</Text>
             <Text style={styles.creditVersion}>Version {expo.version}</Text>
           </View>
@@ -98,6 +105,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     </Modal>
   );
 };
+
+function LegalLink({ label, page }: { label: string; page: 'privacy' | 'terms' }) {
+  const open = () => Linking.openURL(`${LEGAL_SITE}/${page}`)
+    .catch(() => Alert.alert('Could not open the page', `You can read it at ${LEGAL_SITE}/${page}`));
+  return (
+    <Pressable onPress={open} accessibilityRole="link" accessibilityLabel={label} testID={page} style={styles.link}>
+      <Text style={styles.linkText}>{label}</Text>
+      <ExternalLink size={14} color="#1f5f66" />
+    </Pressable>
+  );
+}
 
 const SettingRow: React.FC<{
   icon: React.ReactNode;
@@ -227,7 +245,10 @@ const styles = StyleSheet.create({
   switchThumbOn: {
     alignSelf: 'flex-end',
   },
-  credits: { paddingTop: 10, alignItems: 'center', gap: 3 },
+  links: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginBottom: 6 },
+  link: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 13, borderRadius: 14, backgroundColor: '#d9f3ef' },
+  linkText: { color: '#1f5f66', fontSize: 13, fontFamily: 'NunitoExtraBold' },
+  credits: { paddingVertical: 10, paddingHorizontal: 12, alignItems: 'center', gap: 3 },
   creditName: { color: '#4a3b2c', fontSize: 12, fontFamily: 'NunitoExtraBold' },
   creditVersion: { color: '#6e5d4b', fontSize: 11 },
   footer: {

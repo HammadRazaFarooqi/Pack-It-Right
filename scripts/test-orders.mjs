@@ -97,16 +97,17 @@ assert.equal(applyWin(better.progress, 1, 5).gain, 0);
 assert.equal(applyWin(better.progress, 1, 5).progress.stars[0], 3);
 // Stars open each group of fifteen, and sixty finished orders open the next sixty.
 const run = (count, value) => Array(count).fill(value);
-assert.deepEqual([1, 15, 16, 31, 46, 61].map(starsNeeded), [0, 0, 25, 50, 75, 100]);
+assert.deepEqual([1, 15, 16, 31, 46, 61].map(starsNeeded), [0, 0, 38, 76, 114, 152]);
 assert.deepEqual([isOpen([], 1), isOpen([], 2), isOpen([1], 2), isOpen([1], 3)], [true, false, true, false]);
-assert.equal(starsMissing(run(15, 1)), 10);
+assert.equal(starsMissing(run(15, 1)), 23);
 assert.equal(isOpen(run(15, 1), 16), false);
 assert.equal(orderToPlay(run(15, 1), 15), 1);
 assert.equal(orderToPlay(run(15, 1), 4), 5);
-assert.equal(isOpen([...run(10, 2), ...run(5, 1)], 16), true);
-assert.equal(orderToPlay([...run(10, 2), ...run(5, 1)]), 16);
+assert.equal(isOpen([...run(8, 3), ...run(7, 2)], 16), true, '38 of 45 is enough');
+assert.equal(isOpen([...run(7, 3), ...run(8, 2)], 16), false, '37 of 45 is not');
+assert.equal(orderToPlay([...run(8, 3), ...run(7, 2)]), 16);
 assert.equal(isOpen([...run(20, 1)], 20), true, 'a packed order never locks again');
-assert.deepEqual([[], run(59, 3), run(60, 1), run(60, 2)].map(lastOrderShown), [60, 60, 60, 120]);
+assert.deepEqual([[], run(59, 3), run(60, 2), [...run(32, 3), ...run(28, 2)]].map(lastOrderShown), [60, 60, 60, 120]);
 // A 1.0.0 save keeps its coins, name, styles and settings, and starts the new orders at 1.
 const old = parseProgress(JSON.stringify({ coins: 77, storeName: 'Raza Mart', unlockedOrderNumber: 30, unlockedThemes: ['classic_kraft', 'market_olive'],
   activeTheme: 'market_olive', settings: { musicEnabled: true, gridAssistDefault: true }, orderRecords: { order_1: { safeCleared: true } } }));

@@ -15,7 +15,7 @@ Scan the QR code with an SDK 58-compatible Expo Go client, or press `a` for an A
 
 There are 45 written orders in three groups of 15, and each group adds a rule: weight and soap in the grocery orders, cold and hot in the ice cream orders, and eggs that hatch in the toy orders. From Order 46 onward, `src/domain/endless.ts` builds new orders on the phone, and skips any that random packing solves too often. The same number always gives the same order, so a half-packed order can resume offline.
 
-The map shows 60 orders. Each group of 15 needs 25 more stars than the one before (25, 50, 75), and the next 60 open when the first 60 are packed with 100 stars. Both numbers are in `src/domain/progress.ts`.
+The map shows 60 orders. Each group of 15 holds 45 stars and asks for 38 of them before the next group opens (38, 76, 114). The next 60 open when the first 60 are packed with 152 stars. Both numbers are in `src/domain/progress.ts`.
 
 A first-try lift earns 3 stars and each failed lift costs one, down to 1. New stars pay 15 coins each. Coins buy bag styles in Bag Studio. The game asks for a shop name after Order 3 and prints it on the bags.
 

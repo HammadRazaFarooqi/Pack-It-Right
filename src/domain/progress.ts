@@ -107,8 +107,8 @@ export function nextOrderNumber(stars: number[]): number {
 
 /** Orders shown at a time. The next set appears once this one is complete. */
 export const ORDER_SET = 60;
-/** Each group of fifteen orders asks for this many more stars than the one before. Fifteen orders hold 45. */
-export const STARS_PER_GROUP = 25;
+/** Each group of fifteen orders asks for this many more stars than the one before. Fifteen orders hold 45, so 7 may be missed. */
+export const STARS_PER_GROUP = 38;
 
 export const totalStars = (stars: number[]) => stars.reduce((sum, value) => sum + value, 0);
 export const starsNeeded = (number: number) => Math.floor((number - 1) / PER_SHOP) * STARS_PER_GROUP;
