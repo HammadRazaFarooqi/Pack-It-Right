@@ -1,13 +1,13 @@
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
-import type { SoundType } from '../domain/types';
 
 const effects = {
   pick: require('../../assets/audio/pick.wav'),
   place: require('../../assets/audio/place.wav'),
   turn: require('../../assets/audio/turn.wav'),
   reject: require('../../assets/audio/reject.wav'),
-  scan: require('../../assets/audio/scan.wav'),
+  lift: require('../../assets/audio/lift.wav'),
+  crack: require('../../assets/audio/crack.wav'),
   clear: require('../../assets/audio/clear.wav'),
 };
 
@@ -70,13 +70,9 @@ class NativeFeedbackEngine {
     if (this.hapticsEnabled) Haptics.selectionAsync().catch(() => {});
   }
 
-  playPlace(soundType: SoundType) {
-    this.play(soundType === 'clink' ? 'scan' : 'place');
-    if (!this.hapticsEnabled) return;
-    const style = soundType === 'thud' || soundType === 'clink'
-      ? Haptics.ImpactFeedbackStyle.Medium
-      : Haptics.ImpactFeedbackStyle.Light;
-    Haptics.impactAsync(style).catch(() => {});
+  playPlace() {
+    this.play('place');
+    if (this.hapticsEnabled) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   }
 
   playRotate() {
@@ -91,18 +87,18 @@ class NativeFeedbackEngine {
     }
   }
 
-  playScannerBeep() {
-    this.play('scan');
-    if (this.hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+  playLift() {
+    this.play('lift');
   }
 
-  playBagLift(smart: boolean) {
+  playCrack() {
+    this.play('crack');
+    if (this.hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  }
+
+  playWin() {
     this.play('clear');
-    if (this.hapticsEnabled) {
-      Haptics.notificationAsync(
-        smart ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning,
-      ).catch(() => {});
-    }
+    if (this.hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   }
 }
 

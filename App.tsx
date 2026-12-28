@@ -1,218 +1,137 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Alert,
-  AppState,
-  BackHandler,
-  StatusBar,
-  StyleSheet,
-  View,
-} from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState, BackHandler, StatusBar, View } from 'react-native';
+import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { repairOrderItems } from './src/domain/packingState';
-import { getCampaignOrder, getCampaignOrderNumber } from './src/domain/generatedOrders';
-import {
-  CosmeticBagTheme,
-  OrderPackingState,
-  OrderValidationResult,
-  PlayerProgress,
-  SettingsState,
-} from './src/domain/types';
-import { applyBagExtra, applyBagText, applyCustomBagColor, canClaimDailyBonus, DAILY_BONUS_COINS, interstitialDue, localDay } from './src/domain/customization';
-import type { BagExtraId } from './src/domain/customization';
-import { adsSdk, showCheckoutInterstitial, showRewarded } from './src/services/ads';
-import { LaunchLoading, StoreOpening } from './src/components/LaunchScreens';
-import { HomeBanner } from './src/components/HomeBanner';
-import { getReceipt, checkoutCoinDelta } from './src/domain/checkout';
-import { isMasteryAchieved } from './src/domain/validator';
-import { GameScreen, createInitialOrderState } from './src/components/GameScreen';
-import { HomeScreen } from './src/components/HomeScreen';
-import { ResultsOverlay } from './src/components/ResultsOverlay';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { applyBagExtra, applyBagText, applyCustomBagColor, applyUnlockTheme, canClaimDailyBonus, DAILY_BONUS_COINS, interstitialDue, localDay } from './src/domain/customization';
+import { getOrder } from './src/domain/endless';
+import type { Order } from './src/domain/endless';
+import { PER_SHOP } from './src/domain/levels';
+import { applyWin, DEFAULT_PROGRESS } from './src/domain/progress';
+import type { OrderSave, PlayerProgress } from './src/domain/progress';
 import { BagStudio } from './src/components/BagStudio';
+import { GameScreen } from './src/components/GameScreen';
+import { HomeBanner } from './src/components/HomeBanner';
+import { HomeScreen } from './src/components/HomeScreen';
+import { LaunchLoading, StoreOpening } from './src/components/LaunchScreens';
 import { SettingsModal } from './src/components/SettingsModal';
+import { ShopOpening } from './src/components/ShopOpening';
+import { WinScreen } from './src/components/WinScreen';
+import type { Win } from './src/components/WinScreen';
+import { pageOf, shopFor, SHOPS } from './src/components/art/shops';
+import { adsSdk, showCheckoutInterstitial, showRewarded } from './src/services/ads';
 import { soundEngine } from './src/services/feedback';
-import {
-  DEFAULT_PROGRESS,
-  applyOrderCompletion,
-  applyUnlockTheme,
-  clearMidOrderState,
-  loadAnyMidOrderState,
-  loadProgress,
-  saveMidOrderState,
-  saveProgress,
-} from './src/services/storage';
+import { loadOrder, loadProgress, saveOrder, saveProgress } from './src/services/storage';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-type ScreenMode = 'HOME' | 'CAMPAIGN_PLAY';
+/** The shop is named once the player knows the game. */
+const NAME_AFTER = 3;
+
+type Screen =
+  | { name: 'home' }
+  | { name: 'opening' | 'game'; order: Order; save: OrderSave | null; id: number }
+  | { name: 'win'; order: Order; win: Win }
+  | { name: 'naming'; next: number };
 
 export default function App() {
+  return <SafeAreaProvider><Game /></SafeAreaProvider>;
+}
+
+function Game() {
+  const insets = useSafeAreaInsets();
+  const [fontsReady, fontError] = useFonts({
+    LilitaOne: require('./assets/fonts/LilitaOne.ttf'),
+    NunitoExtraBold: require('./assets/fonts/NunitoExtraBold.ttf'),
+    NunitoBlack: require('./assets/fonts/NunitoBlack.ttf'),
+  });
   const [progress, setProgress] = useState<PlayerProgress>(DEFAULT_PROGRESS);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const splashHidden = useRef(false);
+  const [loaded, setLoaded] = useState(false);
+  const [screen, setScreen] = useState<Screen>({ name: 'home' });
+  const [paused, setPaused] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showStudio, setShowStudio] = useState(false);
   const [today, setToday] = useState(localDay);
   const [adBusy, setAdBusy] = useState(false);
   const adLock = useRef(false);
-  const interstitialPending = useRef(false);
-  const transitioning = useRef(false);
-  const savedMidOrder = useRef<OrderPackingState | null>(null);
-  const [screen, setScreen] = useState<ScreenMode>('HOME');
-  const [activeOrderIdx, setActiveOrderIdx] = useState<number>(0);
-  const [activeInitialState, setActiveInitialState] = useState<OrderPackingState>(() =>
-    createInitialOrderState(getCampaignOrder(1)),
-  );
-  const [completedValidation, setCompletedValidation] =
-    useState<OrderValidationResult | null>(null);
-  const [isPaused, setIsPaused] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showStudio, setShowStudio] = useState(false);
+  const adDue = useRef(false);
+  const session = useRef(0);
+  const splashHidden = useRef(false);
+  const savedOrder = useRef<OrderSave | null>(null);
 
-  // Load persisted progress and mid-order save on mount
+  const play = useCallback((number: number, stars: number[], fresh = false) => {
+    const saved = savedOrder.current?.number === number && !fresh ? savedOrder.current : null;
+    const page = pageOf(number);
+    const opens = !saved && page > 0 && page <= SHOPS.length && (number - 1) % PER_SHOP === 0 && !stars[number - 1];
+    setPaused(false);
+    setScreen({ name: opens ? 'opening' : 'game', order: getOrder(number), save: saved, id: ++session.current });
+  }, []);
+
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      const [loadedProg, mid] = await Promise.all([
-        loadProgress(),
-        loadAnyMidOrderState(),
-        new Promise((resolve) => setTimeout(resolve, 500)),
-      ]);
+    void Promise.all([loadProgress(), loadOrder()]).then(([saved, order]) => {
       if (!mounted) return;
-      setProgress(loadedProg);
-      savedMidOrder.current = mid && getCampaignOrderNumber(mid.orderId) !== null ? mid : null;
-      setIsLoaded(true);
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  // Sync audio & haptics settings
-  useEffect(() => {
-    soundEngine.configure({
-      effectsEnabled: progress.settings.effectsEnabled,
-      musicEnabled: progress.settings.musicEnabled,
-      hapticsEnabled: progress.settings.hapticsEnabled,
+      savedOrder.current = order;
+      setProgress(saved);
+      // A new player starts packing straight away.
+      if (!saved.stars.length && !order) play(1, []);
+      setLoaded(true);
     });
-  }, [progress.settings]);
+    return () => { mounted = false; };
+  }, [play]);
 
-  const midOrderNumber = savedMidOrder.current ? getCampaignOrderNumber(savedMidOrder.current.orderId) : null;
-  const currentCampaignOrder = useMemo(() => getCampaignOrder(activeOrderIdx + 1, activeInitialState.orderId), [activeOrderIdx, activeInitialState.orderId]);
+  useEffect(() => { if (loaded) soundEngine.configure(progress.settings); }, [loaded, progress.settings]);
+  useEffect(() => { if (loaded) void saveProgress(progress); }, [loaded, progress]);
 
-  // Pause active game if app moves to background
+  const inGame = screen.name === 'game';
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (nextState) => {
-      soundEngine.setForeground(nextState === 'active');
-      if (nextState === 'active') setToday(localDay());
-      if (
-        nextState !== 'active' &&
-        screen === 'CAMPAIGN_PLAY'
-      ) {
-        setIsPaused(true);
-      }
+    const sub = AppState.addEventListener('change', (state) => {
+      soundEngine.setForeground(state === 'active');
+      if (state === 'active') setToday(localDay());
+      else if (inGame) setPaused(true);
     });
     return () => sub.remove();
-  }, [screen]);
+  }, [inGame]);
 
-  // Android hardware back button handling
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (showSettings) {
-        setShowSettings(false);
-        return true;
-      }
-      if (screen === 'CAMPAIGN_PLAY') {
-        setIsPaused((p) => !p);
-        return true;
-      }
-      return false;
+      if (screen.name === 'home') return false;
+      if (inGame) setPaused((was) => !was);
+      else if (!adLock.current) setScreen({ name: 'home' });
+      return true;
     });
     return () => sub.remove();
-  }, [screen, showSettings]);
+  }, [inGame, screen.name]);
 
-  useEffect(() => {
-    if (isLoaded) void saveProgress(progress);
-  }, [isLoaded, progress]);
-
-  const startCampaignOrder = (orderIndex: number, ignoreSaved = false) => {
-    const candidate = ignoreSaved ? null : savedMidOrder.current;
-    const saved = candidate && getCampaignOrderNumber(candidate.orderId) === orderIndex + 1 ? candidate : null;
-    const order = getCampaignOrder(orderIndex + 1, saved?.orderId);
-    setActiveOrderIdx(orderIndex);
-    const restored = saved ? repairOrderItems(order, saved) : createInitialOrderState(order);
-    if (saved && restored !== saved) {
-      savedMidOrder.current = restored;
-      void saveMidOrderState(restored);
-    }
-    setActiveInitialState(restored);
-    setCompletedValidation(null);
-    setIsPaused(false);
-    setScreen('CAMPAIGN_PLAY');
-  };
-
-  const handleContinueFromHome = () => {
-    startCampaignOrder((midOrderNumber ?? progress.unlockedOrderNumber) - 1);
-  };
-
-  const handleCampaignCommit = useCallback((nextState: OrderPackingState) => {
-    savedMidOrder.current = nextState;
-    void saveMidOrderState(nextState);
+  const keepOrder = useCallback((save: OrderSave) => {
+    savedOrder.current = save;
+    void saveOrder(save);
   }, []);
 
-  const handleCampaignReset = () => {
-    const order = currentCampaignOrder;
-    clearMidOrderState();
-    savedMidOrder.current = null;
-    setActiveInitialState(createInitialOrderState(order));
-    setCompletedValidation(null);
-  };
-
-  const [receipt, setReceipt] = useState<ReturnType<typeof getReceipt> | null>(null);
-  const [paidCoins, setPaidCoins] = useState<number | null>(null);
-  const paymentStarted = useRef(false);
-
-  const handleReview = (validation: OrderValidationResult, state: OrderPackingState) => {
-    const bill = getReceipt(currentCampaignOrder, state);
-    if (!validation.canSubmit || !bill.ready) return;
-    paymentStarted.current = false;
-    interstitialPending.current = false;
-    setPaidCoins(null);
-    setReceipt(bill);
-    setCompletedValidation(validation);
-  };
-
-  const handlePay = async () => {
-    if (paymentStarted.current || !receipt || !completedValidation) return;
-    paymentStarted.current = true;
-    const order = currentCampaignOrder;
-    const earned = checkoutCoinDelta(receipt.reward, progress.orderRecords[order.id]?.checkoutReward ?? 0,
-      order.id.startsWith('generated_v') && order.number < progress.unlockedOrderNumber - 32);
-    const next = applyOrderCompletion(progress, order.id, order.number,
-      completedValidation.nonEmptyBagCount, completedValidation.totalBagPoints,
-      isMasteryAchieved(order, completedValidation), receipt.reward);
-    try {
-      await saveProgress(next, true);
-    } catch {
-      paymentStarted.current = false;
-      return false;
-    }
-    interstitialPending.current = next.completedCheckouts > progress.completedCheckouts && interstitialDue(next.completedCheckouts);
+  const finishOrder = (order: Order, fails: number) => {
+    const { progress: next, earned, gain } = applyWin(progress, order.number, fails);
+    adDue.current = next.completedCheckouts > progress.completedCheckouts && interstitialDue(next.completedCheckouts);
+    savedOrder.current = null;
+    void saveOrder(null);
     setProgress(next);
-    setPaidCoins(earned);
-    savedMidOrder.current = null;
-    void clearMidOrderState();
-    soundEngine.playBagLift(receipt.fees <= receipt.target);
-    return true;
+    setScreen({ name: 'win', order, win: { earned, gain } });
   };
 
-  const handleUpdateSettings = (nextSettings: SettingsState) => {
-    setProgress((prev) => {
-      const next = { ...prev, settings: nextSettings };
-      return next;
-    });
-  };
-
-  const handleSelectTheme = (theme: CosmeticBagTheme) => {
-    setProgress((prev) => applyUnlockTheme(prev, theme));
+  const nextOrder = async (number: number) => {
+    if (adLock.current) return;
+    adLock.current = true;
+    setAdBusy(true);
+    try {
+      if (adDue.current) {
+        adDue.current = false;
+        await showCheckoutInterstitial();
+      }
+    } finally {
+      adLock.current = false;
+      setAdBusy(false);
+    }
+    if (!progress.storeName && number > NAME_AFTER) setScreen({ name: 'naming', next: number });
+    else play(number, progress.stars, true);
   };
 
   const runReward = async (grant: (current: PlayerProgress) => PlayerProgress) => {
@@ -239,26 +158,11 @@ export default function App() {
     const day = localDay();
     setToday(day);
     if (!canClaimDailyBonus(progress.dailyBonusDay, day)) return;
-    Alert.alert('Daily bonus', `Watch a rewarded ad to earn ${DAILY_BONUS_COINS} store coins.`, [
+    Alert.alert('Daily bonus', `Watch a rewarded ad to earn ${DAILY_BONUS_COINS} coins.`, [
       { text: 'Later', style: 'cancel' },
       { text: 'Watch ad', onPress: () => void runReward((prev) => canClaimDailyBonus(prev.dailyBonusDay, day)
-        ? { ...prev, dailyBonusDay: day, coins: prev.coins + DAILY_BONUS_COINS }
-        : prev) },
+        ? { ...prev, dailyBonusDay: day, coins: prev.coins + DAILY_BONUS_COINS } : prev) },
     ]);
-  };
-
-  const openNextOrder = async () => {
-    if (transitioning.current) return;
-    transitioning.current = true;
-    try {
-      if (interstitialPending.current) {
-        interstitialPending.current = false;
-        await showCheckoutInterstitial();
-      }
-      startCampaignOrder(activeOrderIdx + 1, true);
-    } finally {
-      transitioning.current = false;
-    }
   };
 
   const hideSplash = () => {
@@ -267,106 +171,51 @@ export default function App() {
     void SplashScreen.hideAsync().catch(() => {});
   };
 
+  const ready = loaded && (fontsReady || !!fontError);
+  // The strips behind the status bar and the navigation bar continue the screen's own colours.
+  const shop = shopFor('order' in screen ? pageOf(screen.order.number) : 0);
+  const [above, below] = !ready ? ['#052c1d', '#052c1d'] : screen.name === 'game' ? [shop.edge, '#ffd9a0']
+    : screen.name === 'opening' ? [shop.edge, shop.deep] : screen.name === 'win' ? ['#17a99c', '#fff6e6']
+    : screen.name === 'naming' ? ['#17a99c', '#17a99c'] : ['#12444a', '#12444a'];
+
   return (
-    <SafeAreaProvider>
-      <StatusBar barStyle={isLoaded && progress.storeName ? "dark-content" : "light-content"} />
-      <SafeAreaView style={[styles.safeRoot, (!isLoaded || !progress.storeName) && styles.launchRoot]}>
-        <View style={styles.shell} onLayout={hideSplash}>
-          {!isLoaded && <LaunchLoading />}
-          {isLoaded && !progress.storeName && <StoreOpening
-            onSave={(storeName) => setProgress((prev) => ({ ...prev, storeName }))} />}
-          {isLoaded && !!progress.storeName && screen === 'HOME' && (
-            <>
-            <HomeScreen
-              progress={progress}
-              bonusAvailable={canClaimDailyBonus(progress.dailyBonusDay, today)}
-              bonusBusy={adBusy}
-              onDailyBonus={claimDaily}
-              hasMidOrderSave={savedMidOrder.current !== null}
-              midOrderNumber={midOrderNumber}
-              onContinue={handleContinueFromHome}
-              onOpenStudio={() => setShowStudio(true)}
-              onOpenSettings={() => setShowSettings(true)}
-            />
+    <View style={{ flex: 1, backgroundColor: above, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }} onLayout={hideSplash}>
+      <StatusBar barStyle="light-content" />
+      <View style={{ flex: 1 }}>
+        {!ready && <LaunchLoading />}
+        {ready && screen.name === 'home' && (
+          <>
+            <HomeScreen progress={progress} savedNumber={savedOrder.current?.number ?? null}
+              bonusAvailable={canClaimDailyBonus(progress.dailyBonusDay, today)} bonusBusy={adBusy} onDailyBonus={claimDaily}
+              onPlay={(number) => play(number, progress.stars)} onStudio={() => setShowStudio(true)} onSettings={() => setShowSettings(true)} />
             <HomeBanner />
-            </>
-          )}
-
-
-          {screen === 'CAMPAIGN_PLAY' && (
-            <GameScreen
-              key={currentCampaignOrder.id}
-              order={currentCampaignOrder}
-              initialState={activeInitialState}
-              settings={progress.settings}
-              activeTheme={progress.activeTheme}
-              isPaused={isPaused}
-              onPauseToggle={setIsPaused}
-              onStateCommit={handleCampaignCommit}
-              onResetOrder={handleCampaignReset}
-              checkoutPaid={paidCoins !== null && completedValidation !== null}
-              storeName={progress.storeName}
-              bagDecoration={progress.bagDecoration}
-              unlockedBagUpgrade={progress.unlockedBagUpgrade}
-              onOrderComplete={handleReview}
-              onExitHome={() => {
-                setIsPaused(false);
-                setScreen('HOME');
-              }}
-              onOpenSettings={() => setShowSettings(true)}
-            />
-          )}
-
-          {screen === 'CAMPAIGN_PLAY' && completedValidation && receipt && (
-            <ResultsOverlay
-              visible={true}
-              order={currentCampaignOrder}
-              validation={completedValidation}
-              receipt={receipt}
-              paidCoins={paidCoins}
-              onPay={handlePay}
-              onReviewClose={() => setCompletedValidation(null)}
-              onNextOrder={openNextOrder}
-              onHome={() => {
-                setCompletedValidation(null);
-                setScreen('HOME');
-              }}
-            />
-          )}
-
-          <SettingsModal
-            visible={showSettings}
-            settings={progress.settings}
-            onUpdateSettings={handleUpdateSettings}
-            onClose={() => setShowSettings(false)}
-          />
-          <BagStudio
-            visible={showStudio}
-            progress={progress}
-            onSelect={handleSelectTheme}
-            adBusy={adBusy}
-            onRewardStyle={(theme) => void runReward((prev) => applyUnlockTheme(prev, theme, true))}
-            onRewardUpgrade={() => void runReward((prev) => ({ ...prev, unlockedBagUpgrade: true }))}
-            onExtra={(id: BagExtraId) => setProgress((prev) => applyBagExtra(prev, id))}
-            onCustomColor={(color) => setProgress((prev) => applyCustomBagColor(prev, color))}
-            onBagText={(text) => setProgress((prev) => applyBagText(prev, text))}
-            onStoreNameChange={(storeName) => setProgress((prev) => ({ ...prev, storeName }))}
-            onClose={() => setShowStudio(false)}
-          />
-        </View>
-      </SafeAreaView>
-    </SafeAreaProvider>
+          </>
+        )}
+        {ready && screen.name === 'opening' && (
+          <ShopOpening page={pageOf(screen.order.number)} who={screen.order.level.who} onOpen={() => setScreen({ ...screen, name: 'game' })} />
+        )}
+        {ready && screen.name === 'game' && (
+          <GameScreen key={screen.id} order={screen.order} save={screen.save} progress={progress} paused={paused} onPause={setPaused}
+            onSave={keepOrder} onWin={(fails) => finishOrder(screen.order, fails)} onHome={() => setScreen({ name: 'home' })} onSettings={() => setShowSettings(true)} />
+        )}
+        {ready && screen.name === 'win' && (
+          <WinScreen order={screen.order} win={screen.win} progress={progress} busy={adBusy} onNext={() => void nextOrder(screen.order.number + 1)}
+            onReplay={() => play(screen.order.number, progress.stars, true)} onHome={() => setScreen({ name: 'home' })} />
+        )}
+        {ready && screen.name === 'naming' && (
+          <StoreOpening onSave={(storeName) => { setProgress((prev) => ({ ...prev, storeName })); play(screen.next, progress.stars, true); }} />
+        )}
+      </View>
+      <View style={{ height: insets.bottom, backgroundColor: below }} />
+      <SettingsModal visible={showSettings} settings={progress.settings} onClose={() => setShowSettings(false)}
+        onUpdateSettings={(settings) => setProgress((prev) => ({ ...prev, settings }))} />
+      <BagStudio visible={showStudio} progress={progress} adBusy={adBusy} onClose={() => setShowStudio(false)}
+        onSelect={(theme) => setProgress((prev) => applyUnlockTheme(prev, theme))}
+        onRewardStyle={(theme) => void runReward((prev) => applyUnlockTheme(prev, theme, true))}
+        onExtra={(id) => setProgress((prev) => applyBagExtra(prev, id))}
+        onCustomColor={(color) => setProgress((prev) => applyCustomBagColor(prev, color))}
+        onBagText={(text) => setProgress((prev) => applyBagText(prev, text))}
+        onStoreNameChange={(storeName) => setProgress((prev) => ({ ...prev, storeName }))} />
+    </View>
   );
 }
-
-const styles = StyleSheet.create({
-  launchRoot: { backgroundColor: '#052c1d' },
-  safeRoot: {
-    flex: 1,
-    backgroundColor: '#fbf8f2',
-  },
-  shell: {
-    flex: 1,
-    backgroundColor: '#fbf8f2',
-  },
-});

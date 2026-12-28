@@ -40,7 +40,8 @@
         {
           "launchMode": "most-recent"
         }
-      ]
+      ],
+      "expo-font"
     ],
     "icon": "./assets/branding/icon.png"
   }

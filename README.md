@@ -1,20 +1,29 @@
 # Pack It Right
 
-An offline React Native grocery-packing puzzle for Expo SDK 58 and React Native 0.88. Use Node 22.15+ on the 22 line or Node 24.3+ on the 24 line.
+An offline React Native packing puzzle for Expo SDK 58 and React Native 0.88. Use Node 22.15+ on the 22 line or Node 24.3+ on the 24 line.
+
+Each customer brings a story and a shopping list. Drop everything into the bag, then press LIFT. If something was packed badly it cracks, melts, rips or gets soapy, and the player fixes it.
 
 ## Play on Android or iOS
 
 ```sh
-cd reactnative
 npm ci
 npx expo start
 ```
 
 Scan the QR code with an SDK 58-compatible Expo Go client, or press `a` for an Android emulator. An iOS simulator requires macOS.
 
-The campaign starts with 12 authored orders. From Order 13 onward, it generates puzzles on demand. The same order number recreates the same groceries and packing guide, so a saved order can resume offline.
+There are three shops of 15 orders, and each shop adds a rule: weight and soap in the grocery shop, cold and hot in the ice cream shop, and eggs that hatch in the toy shop. From Order 46 onward, `src/domain/endless.ts` builds new orders on the phone. The same number always gives the same order, so a half-packed order can resume offline.
 
-Scan items on the belt, pack them safely, and review the bill before taking simulated payment. Checkout coins unlock bag styles in Bag Studio, where the store name can also be printed on bags.
+A first-try lift earns 3 stars and each failed lift costs one, down to 1. New stars pay 15 coins each. Coins buy bag styles in Bag Studio. The game asks for a shop name after Order 3 and prints it on the bags.
+
+## Where things are
+
+- `src/domain`: items, orders, answers for hints, packing rules, endless orders, saves and coins. No React in here.
+- `src/components`: `GameScreen` holds the drag, the drop and the lift. `Kit` has the shared buttons, text and screen scaling.
+- `src/components/art`: every drawing, as SVG text.
+
+When you change an order in `levels.ts`, change its line in `answers.ts` too. `npm test` fails if they do not match.
 
 ## Verify
 
@@ -25,7 +34,7 @@ npx expo install --check
 npx expo export --platform android --platform ios
 ```
 
-The puzzle suite checks authored answers, generated solvability, mastery, deterministic replay, and variety. On a device, check drag and tap placement, rotation, bag switching, pause/resume, and audio settings separately from the puzzle suite.
+The puzzle suite proves that all 45 shop orders and 1,000 endless orders can be finished, that hints alone finish them, and that each rule breaks when it should. On a device, check drag and tap placement, turning, pause and resume, sound and haptics separately.
 
 ## Native test ads
 
@@ -34,11 +43,11 @@ Expo Go can run the game, but ads require an Android or iOS build that includes 
 The current configuration uses Google's sample app IDs and test ad units. On a native test build, verify the Home banner on gesture navigation and three-button navigation, then test the following flows.
 
 - A successfully watched Daily Bonus ad gives 25 coins once per local calendar day. Closing or failing to load the ad preserves the claim.
-- Bag Studio offers coin purchases and rewarded unlocks. The optional 16 lb bag appears only where it is a genuine capacity upgrade. Bags required by an order stay available.
-- Every third newly paid order can show an interstitial when the player chooses Next order. Orders remain playable if the ad is unavailable. Replays do not advance the counter.
+- Bag Studio sells bag styles for coins or for a rewarded ad.
+- Every third order won for the first time can show an interstitial when the player chooses Next customer. Orders remain playable if the ad is unavailable. Replays do not advance the counter.
 
 Before a revenue build, configure the production AdMob app and ad-unit IDs, add the applicable consent flow and Play Console disclosures, and confirm ad behavior on the signed Android build.
 
 ## Play Store assets
 
-Upload `play-store/icon.png` as the 512 × 512 app icon. The screenshots in `play-store/screenshots` are 1080 × 1920 portrait compositions of actual Android gameplay. The native launcher and splash use matching artwork.
+Upload `play-store/icon.png` as the 512 × 512 app icon. The screenshots in `play-store/screenshots` still show the look of version 1.0.0, as do the launcher icon and splash. Replace them before a release.

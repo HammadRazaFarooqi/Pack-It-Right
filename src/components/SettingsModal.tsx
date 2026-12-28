@@ -3,14 +3,13 @@ import { expo } from '../../app.json';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Accessibility,
-  Grid3X3,
   Hand,
   Music,
   Smartphone,
   Volume2,
   X,
 } from 'lucide-react-native';
-import { SettingsState } from '../domain/types';
+import type { SettingsState } from '../domain/progress';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -51,46 +50,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <SettingRow
               icon={<Volume2 size={16} color="#5c4d3c" />}
               label="Sound Effects"
-              desc="Paper crinkles, thuds, and scanner beeps"
+              desc="Drops, lifts and win sounds"
               checked={settings.effectsEnabled}
               onToggle={() => toggle('effectsEnabled')}
             />
             <SettingRow
               icon={<Music size={16} color="#5c4d3c" />}
               label="Store Ambience"
-              desc="Quiet acoustic checkout background"
+              desc="Quiet shop music in the background"
               checked={settings.musicEnabled}
               onToggle={() => toggle('musicEnabled')}
             />
             <SettingRow
               icon={<Smartphone size={16} color="#5c4d3c" />}
               label="Haptics"
-              desc="Subtle tactile pulse on invalid moves & lifts"
+              desc="Small buzz when you drop, lift or break something"
               checked={settings.hapticsEnabled}
               onToggle={() => toggle('hapticsEnabled')}
             />
             <SettingRow
               icon={<Accessibility size={16} color="#5c4d3c" />}
               label="Reduced Motion"
-              desc="Minimize lift and settle animations"
+              desc="Skip the walking, falling and lifting animations"
               checked={settings.reducedMotion}
               onToggle={() => toggle('reducedMotion')}
             />
             <SettingRow
               icon={<Hand size={16} color="#5c4d3c" />}
               label="Tap-to-Place Controls"
-              desc="Tap an item, then tap a bag cell to pack"
+              desc="Tap an item, then tap the bag to drop it"
               checked={settings.tapToPlace}
               onToggle={() => toggle('tapToPlace')}
             />
-            <SettingRow
-              icon={<Grid3X3 size={16} color="#5c4d3c" />}
-              label="Always Show Grid"
-              desc="Keep bag interior grid lines visible"
-              checked={settings.gridAssistDefault}
-              onToggle={() => toggle('gridAssistDefault')}
-            />
-
           </ScrollView>
 
           <View style={styles.credits}>
@@ -146,8 +137,8 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 380,
     maxHeight: '85%',
-    borderRadius: 16,
-    backgroundColor: '#fbf8f2',
+    borderRadius: 26,
+    backgroundColor: '#fff6e6',
     borderWidth: 1,
     borderColor: '#d6cbb8',
     overflow: 'hidden',
@@ -160,12 +151,12 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: '#e5dccb',
-    backgroundColor: '#f4efe4',
+    backgroundColor: '#ffefd2',
   },
   title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#2b241c',
+    fontSize: 26,
+    fontFamily: 'LilitaOne',
+    color: '#123f42',
   },
   closeBtn: {
     width: 38,
@@ -206,7 +197,7 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: 'NunitoExtraBold',
     color: '#2b241c',
   },
   rowDesc: {
@@ -222,7 +213,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   switchTrackOn: {
-    backgroundColor: '#2f5d3a',
+    backgroundColor: '#2fae5b',
   },
   switchTrackOff: {
     backgroundColor: '#cbd5e1',
@@ -237,12 +228,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
   },
   credits: { paddingTop: 10, alignItems: 'center', gap: 3 },
-  creditName: { color: '#4a3b2c', fontSize: 12, fontWeight: '700' },
+  creditName: { color: '#4a3b2c', fontSize: 12, fontFamily: 'NunitoExtraBold' },
   creditVersion: { color: '#6e5d4b', fontSize: 11 },
   footer: {
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: '#f4efe4',
+    backgroundColor: '#ffefd2',
     borderTopWidth: 1,
     borderTopColor: '#e5dccb',
     alignItems: 'flex-end',
@@ -251,11 +242,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: '#2f5d3a',
+    backgroundColor: '#ea5b0c',
   },
   doneText: {
     color: '#ffffff',
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: 'NunitoExtraBold',
   },
 });

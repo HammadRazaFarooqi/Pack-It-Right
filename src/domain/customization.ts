@@ -1,11 +1,14 @@
-import type { PlayerProgress } from './types';
+import type { PlayerProgress } from './progress';
+
+export type CosmeticBagTheme = 'classic_kraft' | 'bakery_stripe' | 'market_olive';
+export const STYLE_PRICES: Record<CosmeticBagTheme, number> = { classic_kraft: 0, bakery_stripe: 30, market_olive: 60 };
 
 export const DAILY_BONUS_COINS = 25;
 export const BAG_TEXT_PRICE = 5;
 
 export const BAG_EXTRAS = {
-  ocean: { label: 'Ocean blue', group: 'color', price: 12, swatch: '#3a697c' },
-  rose: { label: 'Berry rose', group: 'color', price: 12, swatch: '#9b5c6d' },
+  ocean: { label: 'Ocean blue', group: 'color', price: 12, swatch: '#3a8fb7' },
+  rose: { label: 'Berry rose', group: 'color', price: 12, swatch: '#d9688a' },
   stripes: { label: 'Stripes', group: 'pattern', price: 10 },
   dots: { label: 'Polka dots', group: 'pattern', price: 10 },
   apple: { label: '🍎', group: 'sticker', price: 8 },
@@ -74,4 +77,12 @@ export function mixBagColor(hex: string, target: number, amount: number) {
   const rgb = [1, 3, 5].map((index) =>
     Math.round(parseInt(hex.slice(index, index + 2), 16) * (1 - amount) + target * amount));
   return '#' + rgb.map((channel) => channel.toString(16).padStart(2, '0')).join('');
+}
+
+export function applyUnlockTheme(current: PlayerProgress, theme: CosmeticBagTheme, rewardUnlock = false): PlayerProgress {
+  const owned = current.unlockedThemes.includes(theme);
+  const price = rewardUnlock || owned ? 0 : STYLE_PRICES[theme];
+  if (current.coins < price) return current;
+  return { ...current, coins: current.coins - price, activeTheme: theme,
+    unlockedThemes: owned ? current.unlockedThemes : [...current.unlockedThemes, theme] };
 }

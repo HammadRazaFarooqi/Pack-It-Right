@@ -1,2374 +1,546 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Animated,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import {
-  AlertTriangle,
-  ArrowUp,
-  CheckCircle2,
-  Grid3X3,
-  Info,
-  Lightbulb,
-  Pause,
-  Plus,
-  RotateCcw,
-  RotateCw,
-  Snowflake,
-  Trash2,
-  Undo2,
-} from 'lucide-react-native';
-import type { BagDecoration } from '../domain/customization';
-import { formatPrice, getReceipt, scannedItems, scanNext } from '../domain/checkout';
-import { CheckoutBelt } from './CheckoutBelt';
-import { repairOrderItems, snapAxis } from '../domain/packingState';
-import { getBagSpec, getGrocerySpec } from '../domain/catalog';
-import {
-  BagInstance,
-  CosmeticBagTheme,
-  OrderPackingState,
-  OrderSpec,
-  OrderValidationResult,
-  Orientation,
-  PlacedItem,
-  SettingsState,
-} from '../domain/types';
-import {
-  checkPlacement,
-  getFootprint,
-  validateOrder,
-} from '../domain/validator';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-native';
+import type { Order } from '../domain/endless';
+import { ITEMS } from '../domain/items';
+import type { Item, ItemId } from '../domain/items';
+import { HINTS_PER_ORDER } from '../domain/progress';
+import type { OrderSave, PlayerProgress } from '../domain/progress';
+import { check, hintFor, isFree, landing, size } from '../domain/rules';
+import type { Check, Placed } from '../domain/rules';
 import { soundEngine } from '../services/feedback';
-import { ActiveDragPreview, BagViewport, HintTarget } from './BagViewport';
-import { CheckoutCounterScene } from './art/CheckoutSceneArt';
-import { GroceryArt } from './art/GroceryArt';
+import { Backdrops, BeltItem, Goal, WeightBar } from './GameParts';
+import { Art, Chunky, Coin, Copy, FONT, INK, native, Sheet, Stage, Title } from './Kit';
+import type { StageSize } from './Kit';
+import { Moving } from './Moving';
+import { bagColors, openBag } from './art/bagArt';
+import type { BagColors } from './art/bagArt';
+import { CELL, DRIP, drawBroken, drawDino, drawItem, FROST } from './art/itemArt';
+import { person } from './art/peopleArt';
+import { pageOf, shopFor } from './art/shops';
 
-interface GameScreenProps {
-  order: OrderSpec;
-  initialState: OrderPackingState;
-  settings: SettingsState;
-  activeTheme: CosmeticBagTheme;
-  checkoutPaid: boolean;
-  storeName: string;
-  bagDecoration: BagDecoration;
-  unlockedBagUpgrade: boolean;
-  isPaused: boolean;
-  onPauseToggle: (paused: boolean) => void;
-  onStateCommit: (state: OrderPackingState) => void;
-  onResetOrder: () => void;
-  onOrderComplete: (validation: OrderValidationResult, state: OrderPackingState) => void;
-  onExitHome: () => void;
-  onOpenSettings: () => void;
+type Phase = 'intro' | 'play' | 'lift' | 'safe' | 'broken' | 'late';
+interface Ghost extends Placed { hint?: boolean }
+interface Play {
+  phase: Phase; placed: Placed[]; hist: Placed[][]; rot: Record<number, boolean>;
+  used: number; fails: number; hints: number; say: string; touched: boolean;
+  /** The item that just fell, and how far. */
+  fresh: { i: number; drop: number } | null;
+  ghost: Ghost | null;
+  /** Item index under the finger, or chosen in tap-to-place. */
+  drag: { i: number; rot: boolean } | null;
+  picked: number | null;
+  fail: { title: string; text: string; canFix: boolean } | null;
+}
+interface Grab { i: number; from?: Placed; rot: boolean; moved: boolean; before: Placed[]; x: number; y: number }
+
+const FLOOR = 600;
+
+interface Props {
+  order: Order;
+  save: OrderSave | null;
+  progress: PlayerProgress;
+  paused: boolean;
+  onPause: (paused: boolean) => void;
+  onSave: (save: OrderSave) => void;
+  onWin: (fails: number) => void;
+  onHome: () => void;
+  onSettings: () => void;
 }
 
-interface WindowRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export function GameScreen({ order, save, progress, paused, onPause, onSave, onWin, onHome, onSettings }: Props) {
+  const lv = order.level, bags = lv.bags ?? 1, still = progress.settings.reducedMotion;
+  const shop = shopFor(pageOf(order.number));
+  const colors = useMemo(() => bagColors(progress.activeTheme, progress.bagDecoration), [progress.activeTheme, progress.bagDecoration]);
 
-interface DragSession {
-  instanceId: string;
-  specId: string;
-  source: 'counter' | 'bag';
-  sourceBagId?: string;
-  originalPlaced?: PlacedItem;
-  orientation: Orientation;
-  clientX: number;
-  clientY: number;
-  pointerOffsetX: number;
-  pointerOffsetY: number;
-  initialScale: number;
-  pickupX: number;
-  pickupY: number;
-  scale: number;
-  hoverBagTabId: string | null;
-  hoverCounter: boolean;
-  preview: ActiveDragPreview | null;
-}
-
-export function createInitialOrderState(order: OrderSpec): OrderPackingState {
-  const initialBagId = 'bag_1';
-  return {
-    orderId: order.id,
-    scannedItemIds: [],
-    counterItemIds: order.items.map((i) => i.instanceId),
-    bags: [
-      {
-        bagInstanceId: initialBagId,
-        specId: order.initialBagSpecId,
-        items: [],
-      },
-    ],
-    activeBagId: initialBagId,
-  };
-}
-
-export const GameScreen: React.FC<GameScreenProps> = ({
-  order,
-  initialState,
-  settings,
-  activeTheme,
-  checkoutPaid,
-  storeName,
-  bagDecoration,
-  unlockedBagUpgrade,
-  isPaused,
-  onPauseToggle,
-  onStateCommit,
-  onResetOrder,
-  onOrderComplete,
-  onExitHome,
-  onOpenSettings,
-}) => {
-  const allowedBagSpecIds = useMemo(() => {
-    const ids = order.allowedBagSpecIds;
-    const paper = ids.filter((id) => getBagSpec(id).bagType === 'paper');
-    if (!unlockedBagUpgrade || !paper.length || paper.some((id) => getBagSpec(id).maxWeight >= 16)) return ids;
-    return [...ids, 'kraft_large_premium'];
-  }, [order.allowedBagSpecIds, unlockedBagUpgrade]);
-  const [state, setState] = useState<OrderPackingState>(initialState);
-  const [undoStack, setUndoStack] = useState<OrderPackingState[]>([]);
-  const [counterOrientations, setCounterOrientations] = useState<Record<string, Orientation>>({});
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [gridAssist, setGridAssist] = useState<boolean>(settings.gridAssistDefault);
-  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
-  const [lastSettledId, setLastSettledId] = useState<string | null>(null);
-  const [rejectedItemId, setRejectedItemId] = useState<string | null>(null);
-  const isLifting = checkoutPaid;
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [showBagPicker, setShowBagPicker] = useState(false);
-  const [hintTarget, setHintTarget] = useState<HintTarget | null>(null);
-  const [dragSession, renderDragSession] = useState<DragSession | null>(null);
-  const activeDragRef = useRef<DragSession | null>(null);
-  const dragFrame = useRef<number | null>(null);
-  const pendingPointer = useRef({ x: 0, y: 0 });
-  const dragPreviews = useRef(new Map<string, ActiveDragPreview>());
-  const [dragPosition] = useState(() => new Animated.ValueXY({ x: 0, y: 0 }, { useNativeDriver: true }));
-  const [dragScale] = useState(() => new Animated.Value(1, { useNativeDriver: true }));
-  const setDragSession = useCallback((session: DragSession | null) => {
-    const previous = activeDragRef.current;
-    activeDragRef.current = session;
-    if (!session) {
-      dragPreviews.current.clear();
-      if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
-      dragFrame.current = null;
-    }
-    if (session) {
-      dragScale.setValue(session.scale);
-      dragPosition.setValue({
-        x: session.clientX - session.pointerOffsetX * session.scale - rootRectRef.current.x,
-        y: session.clientY - session.pointerOffsetY * session.scale - rootRectRef.current.y,
-      });
-    }
-    // Pointer movement changes only the sprite transform. React updates when the drop target changes.
-    if (!session || !previous || previous.instanceId !== session.instanceId
-      || previous.preview !== session.preview || previous.hoverCounter !== session.hoverCounter
-      || previous.hoverBagTabId !== session.hoverBagTabId) {
-      renderDragSession(session);
-    }
-  }, [dragPosition, dragScale]);
-
-  const [stageSize, setStageSize] = useState({ width: 360, height: 260 });
-  const [counterContainerW, setCounterContainerW] = useState(340);
-  const [counterContentW, setCounterContentW] = useState(0);
-
-  const rootRef = useRef<React.ComponentRef<typeof View> | null>(null);
-  const gridRef = useRef<React.ComponentRef<typeof View> | null>(null);
-  const counterZoneRef = useRef<React.ComponentRef<typeof View> | null>(null);
-  const bagTabRefs = useRef<Record<string, React.ComponentRef<typeof View> | null>>({});
-
-  const rootRectRef = useRef<WindowRect>({ x: 0, y: 0, width: 360, height: 760 });
-  const gridRectRef = useRef<WindowRect | null>(null);
-  const counterRectRef = useRef<WindowRect | null>(null);
-  const bagTabRectsRef = useRef<Record<string, WindowRect>>({});
-
-  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
-
-  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
-    const id = setTimeout(() => {
-      timersRef.current.delete(id);
-      fn();
-    }, ms);
-    timersRef.current.add(id);
-    return id;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      timersRef.current.forEach(clearTimeout);
-      if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
-    };
-  }, []);
-
-  // Sync if order or initialState resets from parent
-  useEffect(() => {
-    setState(initialState);
-    setUndoStack([]);
-    setCounterOrientations({});
-    setSelectedItemId(null);
-    setFeedbackMsg(null);
-    setShowBagPicker(false);
-    setHintTarget(null);
-    setDragSession(null);
-  }, [order.id, initialState]);
-
-  // Cancel drag cleanly when paused
-  useEffect(() => {
-    if (isPaused) {
-      setDragSession(null);
-    }
-  }, [isPaused]);
-
-  const activeBag = useMemo(
-    () => state.bags.find((b) => b.bagInstanceId === state.activeBagId) ?? state.bags[0],
-    [state],
-  );
-  const activeBagSpec = getBagSpec(activeBag.specId);
-
-  const cellSize = useMemo(() => {
-    const maxW = Math.max(100, stageSize.width - 55);
-    const maxH = Math.max(60, stageSize.height - 54);
-    const byW = Math.floor(maxW / activeBagSpec.width);
-    const byH = Math.floor(maxH / activeBagSpec.height);
-    return Math.max(14, Math.min(74, byW, byH));
-  }, [stageSize, activeBagSpec.width, activeBagSpec.height]);
-
-  const validation = useMemo(() => validateOrder(order, state), [order, state]);
-  const activeBagValidation = validation.bagResults[activeBag.bagInstanceId];
-
-  const orderItemMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const entry of order.items) {
-      map[entry.instanceId] = entry.specId;
-    }
-    return map;
-  }, [order]);
-
-  const measureAllDropZones = useCallback(() => {
-    rootRef.current?.measure((_left, _top, width, height, x, y) => {
-      if (width > 0 && height > 0) {
-        rootRectRef.current = { x, y, width, height };
-      }
-    });
-    gridRef.current?.measure((_left, _top, width, height, x, y) => {
-      if (width > 0 && height > 0) {
-        gridRectRef.current = { x, y, width, height };
-      }
-    });
-    counterZoneRef.current?.measure((_left, _top, width, height, x, y) => {
-      if (width > 0 && height > 0) {
-        counterRectRef.current = { x, y, width, height };
-      }
-    });
-    Object.entries(bagTabRefs.current).forEach(([bagId, view]) => {
-      view?.measure((_left, _top, width, height, x, y) => {
-        if (width > 0 && height > 0) {
-          bagTabRectsRef.current[bagId] = { x, y, width, height };
-        }
-      });
-    });
-  }, []);
-
-  useEffect(() => {
-    const t = setTimeout(measureAllDropZones, 60);
-    return () => clearTimeout(t);
-  }, [state.bags, activeBag.bagInstanceId, stageSize, measureAllDropZones]);
-
-  const commitState = useCallback(
-    (next: OrderPackingState, pushUndo = true) => {
-      const clean = repairOrderItems(order, next);
-      if (pushUndo) {
-        setUndoStack((prev) => [...prev.slice(-24), state]);
-      }
-      setHintTarget(null);
-      setState(clean);
-      onStateCommit(clean);
-    },
-    [state, onStateCommit, order],
-  );
-
-  const scanned = useMemo(() => new Set(scannedItems(state)), [state]);
-  const nextToScan = order.items.find((item) => !scanned.has(item.instanceId));
-  const trayItems = useMemo(() => [...new Set(state.counterItemIds)].filter((id) => scanned.has(id)), [scanned, state.counterItemIds]);
-  const receipt = useMemo(() => getReceipt(order, state), [order, state]);
-  const scanState = useRef(state);
-  scanState.current = state;
-  const handleScan = useCallback((instanceId: string) => {
-    if (isPaused || isLifting || activeDragRef.current) return;
-    const current = scanState.current;
-    const next = scanNext(order, current, instanceId);
-    if (next === current) return;
-    scanState.current = next;
-    soundEngine.playScannerBeep();
-    setFeedbackMsg(null);
-    commitState(next, false);
-  }, [commitState, isLifting, isPaused, order]);
-
-  const showTransientMessage = useCallback((msg: string) => {
-    setFeedbackMsg(msg);
-  }, []);
-
-  const selectedInfo = useMemo(() => {
-    if (!selectedItemId) return null;
-    const specId = orderItemMap[selectedItemId];
-    if (!specId) return null;
-    const spec = getGrocerySpec(specId);
-    const inBagItem = state.bags
-      .flatMap((b) => b.items)
-      .find((i) => i.instanceId === selectedItemId);
-    const orientation: Orientation = inBagItem
-      ? inBagItem.orientation
-      : counterOrientations[selectedItemId] ?? 'upright';
-    const canRotate = spec.allowedOrientations.length > 1;
-    return { instanceId: selectedItemId, spec, orientation, canRotate, inBagItem };
-  }, [selectedItemId, orderItemMap, state.bags, counterOrientations]);
-
-  const findBestCellInBag = useCallback(
-    (bag: BagInstance, instanceId: string, specId: string, orientation: Orientation) => {
-      const bSpec = getBagSpec(bag.specId);
-      const fp = getFootprint(specId, orientation);
-      let fallbackCell: { col: number; row: number } | null = null;
-      for (let row = 0; row <= bSpec.height - fp.height; row++) {
-        for (let col = 0; col <= bSpec.width - fp.width; col++) {
-          const check = checkPlacement(bag, {
-            instanceId,
-            specId,
-            col,
-            row,
-            orientation,
-          });
-          if (check.canCommit && !check.wouldHaveArrangementIssue) {
-            return { col, row, check };
-          }
-          if (check.canCommit && !fallbackCell) {
-            fallbackCell = { col, row };
-          }
-        }
-      }
-      if (fallbackCell) {
-        return {
-          ...fallbackCell,
-          check: checkPlacement(bag, {
-            instanceId,
-            specId,
-            col: fallbackCell.col,
-            row: fallbackCell.row,
-            orientation,
-          }),
-        };
-      }
-      return null;
-    },
-    [],
-  );
-
-  const computeDragTargets = useCallback(
-    (session: DragSession, curState: OrderPackingState, curBag: BagInstance): DragSession => {
-      const bSpec = getBagSpec(curBag.specId);
-      const fp = getFootprint(session.specId, session.orientation);
-
-      // 1. Over a bag tab
-      let hoverBagTabId: string | null = null;
-      for (const bag of curState.bags) {
-        const r = bagTabRectsRef.current[bag.bagInstanceId];
-        if (!r) continue;
-        if (
-          session.clientX >= r.x &&
-          session.clientX <= r.x + r.width &&
-          session.clientY >= r.y &&
-          session.clientY <= r.y + r.height
-        ) {
-          hoverBagTabId = bag.bagInstanceId;
-          break;
-        }
-      }
-
-      // 2. Over counter return tray
-      let hoverCounter = false;
-      const cr = counterRectRef.current;
-      if (cr && session.source === 'bag') {
-        if (
-          session.clientX >= cr.x &&
-          session.clientX <= cr.x + cr.width &&
-          session.clientY >= cr.y - 8 &&
-          session.clientY <= cr.y + cr.height
-        ) {
-          hoverCounter = true;
-        }
-      }
-
-      // 3. Inside active bag grid
-      let preview: ActiveDragPreview | null = null;
-      const gr = gridRectRef.current;
-      if (gr && !hoverBagTabId && !hoverCounter) {
-        // Hit-test the finger near the bag, then center the item on that target.
-        const margin = Math.min(18, cellSize * 0.3);
-        if (session.clientX >= gr.x - margin && session.clientX <= gr.x + gr.width + margin
-          && session.clientY >= gr.y - margin && session.clientY <= gr.y + gr.height + margin) {
-          const useCol = snapAxis(session.clientX, gr.x, cellSize, bSpec.width, fp.width);
-          const topRow = snapAxis(session.clientY, gr.y, cellSize, bSpec.height, fp.height);
-          const useRow = bSpec.height - fp.height - topRow;
-
-          if (session.preview?.col === useCol && session.preview.row === useRow
-            && session.preview.orientation === session.orientation) {
-            return { ...session, hoverBagTabId, hoverCounter };
-          }
-          const key = `${curBag.bagInstanceId}:${session.instanceId}:${session.orientation}:${useCol}:${useRow}`;
-          const cached = dragPreviews.current.get(key);
-          if (cached) return { ...session, hoverBagTabId, hoverCounter, preview: cached };
-          const result = checkPlacement(curBag, {
-            instanceId: session.instanceId,
-            specId: session.specId,
-            col: useCol,
-            row: useRow,
-            orientation: session.orientation,
-          });
-          preview = {
-            instanceId: session.instanceId,
-            specId: session.specId,
-            orientation: session.orientation,
-            col: useCol,
-            row: useRow,
-            result,
-          };
-          dragPreviews.current.set(key, preview);
-        }
-      }
-
-      return { ...session, hoverBagTabId, hoverCounter, preview };
-    },
-    [cellSize],
-  );
-
-  // Refs to avoid stale closures during active PanResponder drags
-  const liveRef = useRef({
-    state,
-    activeBag,
-    dragSession,
-    commitState,
-    computeDragTargets,
-    findBestCellInBag,
-    showTransientMessage,
+  const begin = (phase: Phase, from: OrderSave | null, fails = 0, hints = HINTS_PER_ORDER): Play => ({
+    phase, placed: from?.placed ?? [], hist: [], rot: from?.rot ?? {}, used: from?.used ?? 0, fails: from?.fails ?? fails, hints: from?.hints ?? hints,
+    say: phase === 'intro' ? 'Hello!' : lv.say, touched: !!from?.placed.length, fresh: null, ghost: null, drag: null, picked: null, fail: null,
   });
-  liveRef.current = {
-    state,
-    activeBag,
-    dragSession,
-    commitState,
-    computeDragTargets,
-    findBestCellInBag,
-    showTransientMessage,
+  const [play, setPlay] = useState<Play>(() => begin(save ? 'play' : 'intro', save));
+  // Touch events arrive faster than renders, so handlers read and write this copy.
+  const now = useRef(play);
+  const set = (patch: Partial<Play>) => { now.current = { ...now.current, ...patch }; setPlay(now.current); };
+  const keep = (patch: Partial<Play> = {}) => {
+    const { placed, rot, used, fails, hints } = { ...now.current, ...patch };
+    onSave({ number: order.number, items: lv.items, placed, rot, used, fails, hints });
   };
 
-  const handleStartDragFromCounter = useCallback(
-    (instanceId: string, pageX: number, pageY: number, touchX: number, touchY: number, art: WindowRect | null) => {
-      if (isLifting || isPaused || settings.tapToPlace) return;
-      measureAllDropZones();
-      const specId = orderItemMap[instanceId];
-      if (!specId) return;
-      const orientation = counterOrientations[instanceId] ?? 'upright';
-      const fp = getFootprint(specId, orientation);
-      const width = fp.width * cellSize;
-      const height = fp.height * cellSize;
-      const initialScale = Math.min(1, (art?.width ?? 48) / width, (art?.height ?? 36) / height);
-      const artLeft = art ? art.x + (art.width - width * initialScale) / 2 : touchX - width * initialScale / 2;
-      const artTop = art ? art.y + (art.height - height * initialScale) / 2 : touchY - height * initialScale / 2;
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const later = (action: () => void, ms: number) => { timers.current.push(setTimeout(action, ms)); };
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const [lift] = useState(() => new Animated.Value(0));
+  const [finger] = useState(() => new Animated.ValueXY());
 
-      setSelectedItemId(instanceId);
-      setFeedbackMsg(null);
-      soundEngine.playPickup();
+  // ---- where things are ----
+  const top = FLOOR - lv.rows * CELL;
+  const bagX = (bag: number) => bags === 2 ? [38, 228][bag] : 195 - lv.cols * CELL / 2;
+  const slots = useMemo(() => beltSlots(lv.items), [lv.items]);
+  const root = useRef<React.ComponentRef<typeof View>>(null);
+  const origin = useRef({ x: 0, y: 0 });
+  const stage = useRef<StageSize>({ k: 1, left: 0, side: 0, below: 0 });
+  const allIn = (placed = now.current.placed) => placed.length === lv.items.length;
+  const left = () => (lv.moves ?? Infinity) - now.current.used;
 
-      const session: DragSession = {
-        instanceId,
-        specId,
-        source: 'counter',
-        orientation,
-        clientX: pageX,
-        clientY: pageY,
-        pointerOffsetX: Math.max(0, Math.min(width, (touchX - artLeft) / initialScale)),
-        pointerOffsetY: Math.max(0, Math.min(height, (touchY - artTop) / initialScale)),
-        initialScale, scale: initialScale, pickupX: pageX, pickupY: pageY,
-        hoverBagTabId: null,
-        hoverCounter: false,
-        preview: null,
-      };
-      setDragSession(
-        computeDragTargets(session, liveRef.current.state, liveRef.current.activeBag),
-      );
-    },
-    [
-      isLifting,
-      isPaused,
-      settings.tapToPlace,
-      measureAllDropZones,
-      orderItemMap,
-      counterOrientations,
-      cellSize,
-      computeDragTargets,
-    ],
-  );
-
-  const handleStartDragFromBag = useCallback(
-    (
-      item: PlacedItem,
-      pageX: number,
-      pageY: number,
-      pointerOffsetX: number,
-      pointerOffsetY: number,
-    ) => {
-      if (isLifting || isPaused || settings.tapToPlace) return;
-      measureAllDropZones();
-
-      setSelectedItemId(item.instanceId);
-      setFeedbackMsg(null);
-      soundEngine.playPickup();
-
-      const session: DragSession = {
-        instanceId: item.instanceId,
-        specId: item.specId,
-        source: 'bag',
-        sourceBagId: liveRef.current.activeBag.bagInstanceId,
-        originalPlaced: item,
-        orientation: item.orientation,
-        clientX: pageX,
-        clientY: pageY,
-        pointerOffsetX,
-        pointerOffsetY,
-        initialScale: 1, scale: 1, pickupX: pageX, pickupY: pageY,
-        hoverBagTabId: null,
-        hoverCounter: false,
-        preview: null,
-      };
-      setDragSession(
-        computeDragTargets(session, liveRef.current.state, liveRef.current.activeBag),
-      );
-    },
-    [isLifting, isPaused, settings.tapToPlace, measureAllDropZones, computeDragTargets],
-  );
-
-  const updateDrag = useCallback((x: number, y: number) => {
-    const previous = activeDragRef.current;
-    if (!previous) return;
-    const { state: st, activeBag: bag, computeDragTargets: calc } = liveRef.current;
-    const travel = Math.hypot(x - previous.pickupX, y - previous.pickupY);
-    const fraction = Math.min(1, travel / 120);
-    const scale = previous.initialScale + (1 - previous.initialScale) * fraction * (2 - fraction);
-    setDragSession(calc({ ...previous, clientX: x, clientY: y, scale }, st, bag));
-  }, [setDragSession]);
-
-  const handleMoveDrag = useCallback((x: number, y: number) => {
-    if (!activeDragRef.current) return;
-    pendingPointer.current.x = x;
-    pendingPointer.current.y = y;
-    if (dragFrame.current !== null) return;
-    dragFrame.current = requestAnimationFrame(() => {
-      dragFrame.current = null;
-      updateDrag(pendingPointer.current.x, pendingPointer.current.y);
-    });
-  }, [updateDrag]);
-
-  const handleEndDrag = useCallback((cancelled = false) => {
-    if (!cancelled && dragFrame.current !== null) {
-      updateDrag(pendingPointer.current.x, pendingPointer.current.y);
-    }
-    const prev = activeDragRef.current;
-    setDragSession(null);
-    if (!prev || cancelled) return;
-    const {
-      state: curState,
-      activeBag: curBag,
-      commitState: commit,
-      findBestCellInBag: findBest,
-      showTransientMessage: showMsg,
-    } = liveRef.current;
-    const stillAtSource = prev.source === 'counter'
-      ? curState.counterItemIds.includes(prev.instanceId)
-      : curState.bags.some((bag) => bag.bagInstanceId === prev.sourceBagId
-        && bag.items.some((item) => item.instanceId === prev.instanceId));
-    if (!stillAtSource) return;
-    const spec = getGrocerySpec(prev.specId);
-
-    // Case A: Returned to Counter Tray
-    if (prev.hoverCounter && prev.source === 'bag') {
-      const nextBags = curState.bags.map((b) =>
-        b.bagInstanceId === prev.sourceBagId
-          ? { ...b, items: b.items.filter((i) => i.instanceId !== prev.instanceId) }
-          : b,
-      );
-      soundEngine.playPlace('soft');
-      commit({
-        ...curState,
-        counterItemIds: [...new Set([...curState.counterItemIds, prev.instanceId])],
-        bags: nextBags,
-      });
-      return;
-    }
-
-    // Case B: Dropped onto a Bag Tab
-    if (prev.hoverBagTabId) {
-      const targetBag = curState.bags.find((b) => b.bagInstanceId === prev.hoverBagTabId);
-      if (targetBag) {
-        if (prev.source === 'bag' && prev.sourceBagId === targetBag.bagInstanceId) {
-          return;
-        }
-        const fit = findBest(targetBag, prev.instanceId, prev.specId, prev.orientation);
-        if (!fit) {
-          soundEngine.playInvalid();
-          showMsg(`No open space in ${getBagSpec(targetBag.specId).shortName}.`);
-          return;
-        }
-        const placed: PlacedItem = {
-          instanceId: prev.instanceId,
-          specId: prev.specId,
-          col: fit.col,
-          row: fit.row,
-          orientation: prev.orientation,
-        };
-        const nextCounter = curState.counterItemIds.filter((id) => id !== prev.instanceId);
-        const nextBags = curState.bags.map((b) => {
-          if (b.bagInstanceId === targetBag.bagInstanceId) {
-            return {
-              ...b,
-              items: [...b.items.filter((i) => i.instanceId !== prev.instanceId), placed],
-            };
-          }
-          return { ...b, items: b.items.filter((i) => i.instanceId !== prev.instanceId) };
-        });
-        soundEngine.playPlace(spec.soundType);
-        setLastSettledId(prev.instanceId);
-        scheduleTimeout(() => setLastSettledId(null), 280);
-        commit({
-          ...curState,
-          counterItemIds: nextCounter,
-          bags: nextBags,
-          activeBagId: targetBag.bagInstanceId,
-        });
-        if (fit.check.arrangementWarnings.length > 0) {
-          showMsg(fit.check.arrangementWarnings[0].message);
-        }
-        return;
-      }
-    }
-
-    // Case C: Dropped onto Active Bag Grid
-    if (prev.preview) {
-      if (!prev.preview.result.canCommit) {
-        soundEngine.playInvalid();
-        setRejectedItemId(prev.instanceId);
-        scheduleTimeout(() => setRejectedItemId(null), 250);
-        showMsg(
-          prev.preview.result.immediateBlocker?.message ?? 'Cannot place item there.',
-        );
-        return;
-      }
-
-      const placed: PlacedItem = {
-        instanceId: prev.instanceId,
-        specId: prev.specId,
-        col: prev.preview.col,
-        row: prev.preview.row,
-        orientation: prev.orientation,
-      };
-      const nextCounter = curState.counterItemIds.filter((id) => id !== prev.instanceId);
-      const nextBags = curState.bags.map((b) => {
-        if (b.bagInstanceId === curBag.bagInstanceId) {
-          return {
-            ...b,
-            items: [...b.items.filter((i) => i.instanceId !== prev.instanceId), placed],
-          };
-        }
-        return { ...b, items: b.items.filter((i) => i.instanceId !== prev.instanceId) };
-      });
-
-      soundEngine.playPlace(spec.soundType);
-      setLastSettledId(prev.instanceId);
-      scheduleTimeout(() => setLastSettledId(null), 280);
-      commit({
-        ...curState,
-        counterItemIds: nextCounter,
-        bags: nextBags,
-      });
-      if (prev.preview.result.arrangementWarnings.length > 0) {
-        showMsg(prev.preview.result.arrangementWarnings[0].message);
-      } else {
-        setFeedbackMsg(null);
-      }
-      return;
-    }
-
-  }, [scheduleTimeout, setDragSession, updateDrag]);
-
-  const handleTapBagCell = (col: number, row: number) => {
-    if (!selectedItemId || isLifting || isPaused) return;
-    const specId = orderItemMap[selectedItemId];
-    if (!specId) return;
-    const spec = getGrocerySpec(specId);
-    const inBag = state.bags.flatMap((b) => b.items).find((i) => i.instanceId === selectedItemId);
-    const orientation = inBag
-      ? inBag.orientation
-      : counterOrientations[selectedItemId] ?? 'upright';
-    const fp = getFootprint(specId, orientation);
-
-    const targetCol = Math.min(col, Math.max(0, activeBagSpec.width - fp.width));
-    const targetRow = Math.min(row, Math.max(0, activeBagSpec.height - fp.height));
-
-    const check = checkPlacement(activeBag, {
-      instanceId: selectedItemId,
-      specId,
-      col: targetCol,
-      row: targetRow,
-      orientation,
-    });
-
-    if (!check.canCommit) {
-      soundEngine.playInvalid();
-      showTransientMessage(check.immediateBlocker?.message ?? 'Cannot place item there.');
-      return;
-    }
-
-    const placed: PlacedItem = {
-      instanceId: selectedItemId,
-      specId,
-      col: targetCol,
-      row: targetRow,
-      orientation,
-    };
-
-    const nextCounter = state.counterItemIds.filter((id) => id !== selectedItemId);
-    const nextBags = state.bags.map((b) =>
-      b.bagInstanceId === activeBag.bagInstanceId
-        ? { ...b, items: [...b.items.filter((i) => i.instanceId !== selectedItemId), placed] }
-        : { ...b, items: b.items.filter((i) => i.instanceId !== selectedItemId) },
-    );
-
-    soundEngine.playPlace(spec.soundType);
-    setLastSettledId(selectedItemId);
-    scheduleTimeout(() => setLastSettledId(null), 280);
-    commitState({
-      ...state,
-      counterItemIds: nextCounter,
-      bags: nextBags,
-    });
-    if (check.arrangementWarnings.length > 0) {
-      showTransientMessage(check.arrangementWarnings[0].message);
-    } else {
-      setFeedbackMsg(null);
-    }
+  const react = () => {
+    const { placed } = now.current, r = check(lv, placed), name = (i: number) => ITEMS[lv.items[i]].name;
+    set({ say: r.crushed.length ? `${name(r.crushed[0])}: too heavy!`
+      : r.hot.length ? 'Hot coffee is melting it!'
+      : r.stuck.length ? 'The egg has no room to grow!'
+      : r.soapy.length ? 'Eww, soap on my food!'
+      : r.heavy.length ? 'That bag is too heavy!'
+      : allIn() && r.warm.length ? 'It is not touching any ice!'
+      : !allIn() || !r.wish ? lv.say : 'Looks good. Lift it!' });
   };
 
-  const handleRotate = () => {
-    if (isLifting || isPaused || !selectedItemId) return;
-    const specId = orderItemMap[selectedItemId];
-    if (!specId) return;
-    const spec = getGrocerySpec(specId);
+  const outOfMoves = () => {
+    if (left() > 0 || allIn()) return;
+    set({ phase: 'late' });
+    keep({ placed: [], rot: {}, used: 0 });
+    later(() => set({ fail: { title: 'Missed the bus!', text: 'You ran out of moves.', canFix: false } }), 500);
+  };
 
-    if (spec.allowedOrientations.length <= 1) {
-      soundEngine.playInvalid();
-      showTransientMessage(`Keep ${spec.name} upright.`);
-      return;
-    }
+  const drop = (spot: Placed, before: Placed[], fromY: number) => {
+    const { placed, hist, used } = now.current;
+    const y = FLOOR - (spot.row + size(lv.items[spot.i], spot.rot).h) * CELL;
+    set({ hist: [...hist, before], placed: [...placed, spot], used: used + 1, picked: null, ghost: null, fresh: { i: spot.i, drop: Math.max(20, y - fromY) } });
+    soundEngine.playPlace();
+    react();
+    keep();
+    outOfMoves();
+  };
 
-    const inBag = activeBag.items.find((i) => i.instanceId === selectedItemId);
-    if (inBag) {
-      const nextOrientation: Orientation =
-        inBag.orientation === 'upright' ? 'rotated' : 'upright';
-      const rotatedCandidate: PlacedItem = { ...inBag, orientation: nextOrientation };
-      const check = checkPlacement(activeBag, rotatedCandidate);
-      if (!check.canCommit) {
-        soundEngine.playInvalid();
-        setRejectedItemId(inBag.instanceId);
-        scheduleTimeout(() => setRejectedItemId(null), 250);
-        showTransientMessage(check.immediateBlocker?.message ?? 'No space to rotate here.');
-        return;
-      }
+  // ---- touch ----
+  const grab = useRef<Grab | null>(null);
+  const point = (pageX: number, pageY: number) => ({ x: (pageX - origin.current.x - stage.current.left) / stage.current.k, y: (pageY - origin.current.y) / stage.current.k });
+  const itemAt = (x: number, y: number) => {
+    const { placed } = now.current;
+    const packed = placed.find((p) => {
+      const s = size(lv.items[p.i], p.rot), px = bagX(p.bag) + p.col * CELL, py = FLOOR - (p.row + s.h) * CELL;
+      return x >= px && x < px + s.w * CELL && y >= py && y < py + s.h * CELL;
+    });
+    if (packed) return { i: packed.i, from: packed };
+    const i = y > 658 && y < 742 ? slots.findIndex((s) => x >= s.x - 3 && x <= s.x + s.w + 3) : -1;
+    return i >= 0 && !placed.some((p) => p.i === i) ? { i, from: undefined } : null;
+  };
+  const bagAt = (x: number, y: number) => {
+    if (y > 640 || y < top - 40) return -1;
+    return Array.from({ length: bags }, (_, b) => b).findIndex((b) => x > bagX(b) - 14 && x < bagX(b) + lv.cols * CELL + 14);
+  };
+
+  const target = (d: Grab): Ghost | null => {
+    const s = size(lv.items[d.i], d.rot), cx = d.x + s.w * CELL / 2, bottom = d.y + s.h * CELL;
+    if (bottom > 662 || bottom < top - 150 + s.h * CELL || s.w > lv.cols) return null;
+    const bag = bags === 2 && cx > 195 ? 1 : 0, x = bagX(bag);
+    if (cx < x - 50 || cx > x + lv.cols * CELL + 50) return null;
+    const col = Math.max(0, Math.min(lv.cols - s.w, Math.round((d.x - x) / CELL)));
+    return { i: d.i, bag, col, rot: d.rot, row: landing(lv, now.current.placed, d.i, bag, col, d.rot) };
+  };
+  const hold = (d: Grab, x: number, y: number) => { // the item floats just above the finger
+    const s = size(lv.items[d.i], d.rot);
+    d.x = x - s.w * CELL / 2;
+    d.y = y - s.h * CELL - 6;
+    finger.setValue({ x: d.x, y: d.y });
+  };
+
+  const tap = (d: Grab) => {
+    const id = lv.items[d.i], item = ITEMS[id], quick = progress.settings.tapToPlace;
+    const turning = !!item.turns && !d.from && (!quick || now.current.picked === d.i);
+    if (turning) {
+      set({ rot: { ...now.current.rot, [d.i]: !now.current.rot[d.i] }, touched: true, ghost: null });
       soundEngine.playRotate();
-      const nextBags = state.bags.map((b) =>
-        b.bagInstanceId === activeBag.bagInstanceId
-          ? {
-              ...b,
-              items: b.items.map((i) =>
-                i.instanceId === inBag.instanceId ? rotatedCandidate : i,
-              ),
-            }
-          : b,
-      );
-      commitState({ ...state, bags: nextBags });
-      if (check.arrangementWarnings.length > 0) {
-        showTransientMessage(check.arrangementWarnings[0].message);
-      } else {
-        setFeedbackMsg(null);
-      }
+      keep();
       return;
     }
+    if (quick) {
+      set({ picked: now.current.picked === d.i ? null : d.i, ghost: null, touched: true });
+      soundEngine.playPickup();
+    }
+    set({ say: quick && item.turns && !d.from ? 'Tap it again to turn it.' : fact(id, item) });
+  };
+  const tapBag = (bag: number, x: number) => {
+    const { picked, placed, rot } = now.current;
+    if (picked === null) return;
+    const from = placed.find((p) => p.i === picked), turned = from ? from.rot : !!rot[picked], s = size(lv.items[picked], turned);
+    const rest = placed.filter((p) => p !== from), col = Math.max(0, Math.min(lv.cols - s.w, Math.round((x - bagX(bag)) / CELL - s.w / 2)));
+    const row = s.w > lv.cols ? -1 : landing(lv, rest, picked, bag, col, turned);
+    if (row < 0) { soundEngine.playInvalid(); set({ say: 'No room there.' }); return; }
+    if (from && from.bag === bag && from.col === col && from.row === row) { set({ picked: null }); return; }
+    now.current = { ...now.current, placed: rest };
+    drop({ i: picked, bag, col, row, rot: turned }, placed, top - 90);
+  };
 
-    const curr = counterOrientations[selectedItemId] ?? 'upright';
-    const nextOrient: Orientation = curr === 'upright' ? 'rotated' : 'upright';
+  const finish = (cancelled: boolean) => {
+    const d = grab.current;
+    grab.current = null;
+    if (!d) return;
+    if (!d.moved) { if (!cancelled) tap(d); return; }
+    const spot = cancelled ? null : target(d);
+    set({ drag: null, ghost: null });
+    if (spot && spot.row >= 0) {
+      const { from } = d;
+      if (from && spot.bag === from.bag && spot.col === from.col && spot.row === from.row) { set({ placed: d.before }); react(); return; }
+      drop(spot, d.before, d.y);
+    } else if (spot || cancelled) {
+      set({ placed: d.before });
+      if (spot) { soundEngine.playInvalid(); set({ say: 'No room there.' }); }
+    } else if (d.from) { // dropped outside the bag: it goes back to the belt
+      set({ hist: [...now.current.hist, d.before], rot: { ...now.current.rot, [d.i]: d.rot }, say: lv.say });
+      keep();
+    }
+  };
+
+  const touch = {
+    start: (pageX: number, pageY: number) => {
+      const s = now.current;
+      if (s.phase !== 'play' || paused || grab.current) return false;
+      const { x, y } = point(pageX, pageY), bag = bagAt(x, y);
+      if (s.picked !== null && bag >= 0) { tapBag(bag, x); return false; }
+      const hit = itemAt(x, y);
+      if (!hit) return false;
+      if (hit.from && !isFree(lv, s.placed, hit.from)) { soundEngine.playInvalid(); set({ say: 'Something is on top of it.' }); return false; }
+      if (hit.from && left() <= 0) { soundEngine.playInvalid(); set({ say: 'No moves left. Lift it!' }); return false; }
+      grab.current = { ...hit, rot: hit.from ? hit.from.rot : !!s.rot[hit.i], moved: false, before: s.placed, x, y };
+      return true;
+    },
+    move: (x0: number, y0: number, dx: number, dy: number) => {
+      const d = grab.current;
+      if (!d) return;
+      if (!d.moved) {
+        if (Math.hypot(dx, dy) / stage.current.k < 7) return;
+        d.moved = true;
+        soundEngine.playPickup();
+        const { placed } = now.current;
+        const { x, y } = point(x0 + dx, y0 + dy);
+        hold(d, x, y);
+        set({ touched: true, fresh: null, picked: null, drag: { i: d.i, rot: d.rot }, placed: d.from ? placed.filter((p) => p !== d.from) : placed });
+      }
+      const { x, y } = point(x0 + dx, y0 + dy);
+      hold(d, x, y);
+      const spot = target(d), was = now.current.ghost;
+      if (!was !== !spot || (spot && was && (was.hint || was.col !== spot.col || was.bag !== spot.bag || was.row !== spot.row))) set({ ghost: spot });
+    },
+    end: () => finish(false),
+    cancel: () => finish(true),
+  };
+  const live = useRef(touch);
+  live.current = touch;
+  const [responder] = useState(() => PanResponder.create({
+    onStartShouldSetPanResponder: ({ nativeEvent }) => live.current.start(nativeEvent.pageX, nativeEvent.pageY),
+    onPanResponderMove: (_, g) => live.current.move(g.x0, g.y0, g.dx, g.dy),
+    onPanResponderRelease: () => live.current.end(),
+    onPanResponderTerminate: () => live.current.cancel(),
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
+  }));
+  // Leaving the game mid-drag puts the item back.
+  useEffect(() => { if (paused) live.current.cancel(); }, [paused]);
+
+  // ---- buttons ----
+  const undo = () => {
+    const s = now.current;
+    if (s.phase !== 'play' || s.drag || !s.hist.length) return;
+    if (left() <= 0) { soundEngine.playInvalid(); set({ say: 'No moves left. Lift it!' }); return; }
+    set({ placed: s.hist[s.hist.length - 1], hist: s.hist.slice(0, -1), fresh: null, ghost: null, picked: null });
     soundEngine.playRotate();
-    setCounterOrientations((prev) => ({ ...prev, [selectedItemId]: nextOrient }));
+    react();
+    keep();
+  };
+  const hint = () => {
+    const s = now.current;
+    if (s.phase !== 'play' || s.drag) return;
+    if (s.hints < 1) { soundEngine.playInvalid(); set({ say: 'No hints left on this order.' }); return; }
+    const r = check(lv, s.placed);
+    if (allIn() && r.ok) { set({ say: 'It is ready. Press LIFT!' }); return; }
+    const next = r.crushed.length || r.soapy.length ? undefined : hintFor(lv, order.answer, s.placed);
+    set({ hints: s.hints - 1, touched: true, picked: null, fresh: null, ...(next
+      ? { rot: { ...s.rot, [next.i]: next.rot }, ghost: { ...next, hint: true }, say: `Drop the ${ITEMS[lv.items[next.i]].name.toLowerCase()} here.` }
+      : { say: 'Take something out and try again.' }) });
+    soundEngine.playRotate();
+    keep();
   };
 
-  const handleReturnSelectedToCounter = () => {
-    if (!selectedItemId || isLifting || isPaused) return;
-    const inAnyBag = state.bags.some((b) =>
-      b.items.some((i) => i.instanceId === selectedItemId),
-    );
-    if (!inAnyBag) return;
-    soundEngine.playPlace('soft');
-    commitState({
-      ...state,
-      counterItemIds: [...new Set([...state.counterItemIds, selectedItemId])],
-      bags: state.bags.map((b) => ({
-        ...b,
-        items: b.items.filter((i) => i.instanceId !== selectedItemId),
-      })),
-    });
-    setFeedbackMsg(null);
-  };
-
-  const handleUndo = () => {
-    if (undoStack.length === 0 || isLifting || isPaused) return;
-    const prev = { ...undoStack[undoStack.length - 1], scannedItemIds: scannedItems(state) };
-    setUndoStack((s) => s.slice(0, -1));
-    setState(prev);
-    onStateCommit(prev);
-    setFeedbackMsg(null);
-    soundEngine.playPickup();
-  };
-
-  const handleAddBag = (specId: string) => {
-    if (state.bags.length >= order.maxBagsAllowed) {
-      soundEngine.playInvalid();
-      showTransientMessage(`Max ${order.maxBagsAllowed} bags for this order.`);
-      return;
-    }
-    const newId = `bag_${Date.now()}`;
-    const next: OrderPackingState = {
-      ...state,
-      bags: [...state.bags, { bagInstanceId: newId, specId, items: [] }],
-      activeBagId: newId,
-    };
-    soundEngine.playScannerBeep();
-    setShowBagPicker(false);
-    commitState(next);
-  };
-
-  const handleSwapEmptyBagSpec = (specId: string) => {
-    if (activeBag.items.length > 0) return;
-    soundEngine.playScannerBeep();
-    setShowBagPicker(false);
-    commitState({
-      ...state,
-      bags: state.bags.map((b) =>
-        b.bagInstanceId === activeBag.bagInstanceId ? { ...b, specId } : b,
-      ),
-    });
-  };
-
-  const handleRemoveEmptyBag = (bagId: string) => {
-    if (state.bags.length <= 1) return;
-    const bag = state.bags.find((b) => b.bagInstanceId === bagId);
-    if (!bag || bag.items.length > 0) return;
-    const remaining = state.bags.filter((b) => b.bagInstanceId !== bagId);
-    const nextActive =
-      state.activeBagId === bagId ? remaining[0].bagInstanceId : state.activeBagId;
-    commitState({ ...state, bags: remaining, activeBagId: nextActive });
-  };
-
-  const handleLiftBags = () => {
-    if (isLifting || isPaused) return;
-    if (!receipt.ready || !validation.canSubmit) {
-      soundEngine.playInvalid();
-      showTransientMessage(!receipt.ready ? 'Scan the remaining groceries on the belt.'
-        : validation.primaryBlockingMessage ?? 'Fix packing issues before checkout.');
-      return;
-    }
-    onOrderComplete(validation, state);
-  };
-
-  const handleHint = () => {
-    if (isLifting || isPaused) return;
-    setFeedbackMsg(null);
-    setHintTarget(null);
-    if (!receipt.ready && trayItems.length === 0) {
-      showTransientMessage('Tap Scan to send the next grocery from the belt to the tray.');
-      return;
-    }
-
-    const nonRemainingIssue = validation.issues.find((i) => i.kind !== 'items_remaining');
-    if (nonRemainingIssue) {
-      showTransientMessage(`Hint: ${nonRemainingIssue.message}`);
-      return;
-    }
-
-    const sol = order.solutions[0];
-    if (!sol) return;
-
-    if (state.bags.length < sol.bagSpecIds.length) {
-      const nextBagSpec = getBagSpec(sol.bagSpecIds[state.bags.length]);
-      if (allowedBagSpecIds.length > 1) {
-        setShowBagPicker(true);
+  const liftBag = () => {
+    if (now.current.phase !== 'play' || now.current.drag) return;
+    if (!allIn()) { soundEngine.playInvalid(); set({ say: 'Pack everything first!' }); return; }
+    const r = check(lv, now.current.placed);
+    set({ phase: 'lift', fresh: null, ghost: null, picked: null, say: 'Here we go...' });
+    soundEngine.playLift();
+    if (still) lift.setValue(1);
+    else Animated.timing(lift, { toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: native }).start();
+    later(() => {
+      if (r.ok) {
+        set({ phase: 'safe', say: lv.thanks });
+        soundEngine.playWin();
+        later(() => onWin(now.current.fails), 750);
+        return;
       }
-      if (order.id === 'order_03') {
-        showTransientMessage(
-          'Hint: 6 items need 2 Small bags (4 pts total) — tap "+ Small Paper Bag" below, or switch empty Bag 1 to Large (5 pts)!',
-        );
-      } else {
-        showTransientMessage(
-          `Hint: Tap + Add Bag to add a ${nextBagSpec.shortName} for the remaining items.`,
-        );
-      }
-      return;
-    }
-
-    for (const p of sol.placements) {
-      const targetBag = state.bags[p.bagIndex] ?? state.bags[0];
-      if (!targetBag || targetBag.items.some((item) => item.specId === p.specId
-        && item.col === p.col && item.row === p.row && item.orientation === p.orientation)) continue;
-
-      const counterMatchId = trayItems.find(
-        (cid) => orderItemMap[cid] === p.specId,
-      );
-      if (!counterMatchId) continue;
-
-      const targetBagSpec = getBagSpec(targetBag.specId);
-      const itemSpec = getGrocerySpec(p.specId);
-
-      const candCheck = checkPlacement(targetBag, {
-        instanceId: counterMatchId,
-        specId: p.specId,
-        col: p.col,
-        row: p.row,
-        orientation: p.orientation,
-      });
-
-      setSelectedItemId(counterMatchId);
-      if (p.orientation === 'rotated') {
-        setCounterOrientations((prev) => ({ ...prev, [counterMatchId]: 'rotated' }));
-      }
-
-      if (targetBag.bagInstanceId !== activeBag.bagInstanceId) {
-        setState((s) => ({ ...s, activeBagId: targetBag.bagInstanceId }));
-      }
-
-      if (candCheck.canCommit) {
-        setHintTarget({
-          specId: p.specId,
-          col: p.col,
-          row: p.row,
-          orientation: p.orientation,
-        });
-        scheduleTimeout(() => setHintTarget(null), 5000);
-        showTransientMessage(
-          `Hint: Put ${itemSpec.shortName}${p.orientation === 'rotated' ? ' (Rotated)' : ''} in the dashed blue spot of Bag ${p.bagIndex + 1} (${targetBagSpec.shortName}).`,
-        );
-      } else {
-        showTransientMessage(
-          `Hint: Pack ${itemSpec.shortName} into Bag ${p.bagIndex + 1} (${targetBagSpec.shortName}). Try rearranging stacked items if blocked.`,
-        );
-      }
-      soundEngine.playScannerBeep();
-      return;
-    }
-
-    if (validation.canSubmit) {
-      showTransientMessage('Hint: Everything looks safe — review the bill!');
-    }
+      const canFix = left() > 0;
+      set({ phase: 'broken', fails: now.current.fails + 1, say: lv.oops });
+      keep(canFix ? {} : { placed: [], rot: {}, used: 0 });
+      soundEngine.playCrack();
+      later(() => set({ fail: { ...whatWentWrong(r, lv, (i) => lv.items[i]), canFix } }), 1300);
+    }, still ? 900 : 1500);
+  };
+  const restart = (fails: number, hints: number) => {
+    lift.setValue(0);
+    now.current = begin('play', null, fails, hints);
+    setPlay(now.current);
+    keep();
+    onPause(false);
+  };
+  const afterFail = () => {
+    const s = now.current;
+    if (!s.fail) return;
+    if (!s.fail.canFix) { restart(s.fails, s.hints); return; }
+    lift.setValue(0);
+    onPause(false);
+    set({ phase: 'play', fail: null });
+    react();
   };
 
-  const tutorialHint = useMemo(() => {
-    if (!order.tutorialSteps || order.tutorialSteps.length === 0) return null;
-    const packedCount = order.items.length - state.counterItemIds.length;
-    if (packedCount === 0) return order.tutorialSteps[0];
-    if (packedCount === 1) return order.tutorialSteps[1];
-    if (packedCount < order.items.length) return order.tutorialSteps[2];
-    if (validation.canSubmit) return 'Everything is packed safely. Review the bill.';
-    return null;
-  }, [order, state.counterItemIds.length, validation.canSubmit]);
-
-  const activeBanner = useMemo(() => {
-    if (dragSession?.preview) {
-      if (
-        !dragSession.preview.result.canCommit &&
-        dragSession.preview.result.immediateBlocker
-      ) {
-        return {
-          tone: 'error' as const,
-          text: dragSession.preview.result.immediateBlocker.message,
-        };
-      }
-      if (dragSession.preview.result.arrangementWarnings.length > 0) {
-        return {
-          tone: 'warn' as const,
-          text: dragSession.preview.result.arrangementWarnings[0].message,
-        };
-      }
-    }
-    if (feedbackMsg) {
-      return { tone: 'warn' as const, text: feedbackMsg };
-    }
-    if (!activeBagValidation.isValid && activeBagValidation.issues.length > 0) {
-      return { tone: 'warn' as const, text: activeBagValidation.issues[0].message };
-    }
-    if (nextToScan && trayItems.length === 0 && !feedbackMsg) return { tone: 'info', text: 'Scan the grocery on the belt to start packing.' } as const;
-    if (tutorialHint) {
-      return { tone: 'info' as const, text: tutorialHint };
-    }
-    return null;
-  }, [dragSession, feedbackMsg, activeBagValidation, tutorialHint, nextToScan, trayItems.length]);
-
-  const counterOverflows = counterContentW > counterContainerW + 4;
-
+  // ---- drawing ----
+  const s = play, res = check(lv, s.placed), bad = !res.safe || s.phase === 'broken';
+  const mood = s.phase === 'safe' ? 'happy' : bad || s.phase === 'lift' || s.phase === 'late' ? 'worry' : 'calm';
+  const movesLeft = (lv.moves ?? 0) - s.used, full = allIn(s.placed);
+  const goals = goalsFor(lv.items, lv.wish, s.placed, res);
   return (
-    <View
-      ref={rootRef}
-      collapsable={false}
-      onLayout={measureAllDropZones}
-      style={styles.root}
-    >
-      {/* Top Order Ticket & HUD */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.headerTitleRow}>
-            <Text style={styles.orderNumText}>
-              {`ORDER ${order.number}`}
-            </Text>
-            <Text style={styles.headerDot}>·</Text>
-            <Text style={styles.orderTitleText} numberOfLines={1}>
-              {order.title}
-            </Text>
-          </View>
-          <Text style={styles.masteryText} numberOfLines={1}>
-            {formatPrice(receipt.total)} · Bags {formatPrice(receipt.fees)} / {formatPrice(receipt.target)}
-          </Text>
-        </View>
+    <View ref={root} style={{ flex: 1 }} {...responder.panHandlers} testID="game"
+      onLayout={() => root.current?.measure((_x, _y, _w, _h, pageX, pageY) => { origin.current = { x: pageX ?? 0, y: pageY ?? 0 }; })}>
+      <Stage color={shop.wall}>{(area) => {
+        stage.current = area;
+        return (
+          <>
+            <Backdrops shop={shop} size={area}>
+              <Moving still={still || !!save} ms={700} easing={Easing.out(Easing.quad)} path={{ x: [-260, -170, -90, -30, 0], y: [0, -12, 0, -10, 0] }}
+                style={{ position: 'absolute', left: -6, top: 72 }}>
+                <Art xml={person(lv.who, mood)} box="-40 -40 210 500" w={210} h={500} />
+              </Moving>
+            </Backdrops>
 
-        <View style={styles.headerActions}>
-            <Pressable
-              onPress={handleHint}
-              accessibilityLabel="Show hint"
-              style={styles.hintBtn}
-            >
-              <Lightbulb size={15} color="#92400e" />
-              <Text style={styles.hintBtnText}>Hint</Text>
-            </Pressable>
+            {Array.from({ length: bags }, (_, bag) => (
+              <Bag key={bag} x={bagX(bag)} y={top} bag={bag} play={s} res={res} level={lv} colors={colors} lift={lift} still={still} />
+            ))}
 
-          <Pressable
-            onPress={() => onPauseToggle(true)}
-            accessibilityLabel="Pause game"
-            style={styles.pauseBtn}
-          >
-            <Pause size={16} color="#2b241c" />
-          </Pressable>
-        </View>
-      </View>
+            {lv.items.map((id, i) => (
+              <BeltItem key={i} id={id} slot={slots[i]} rot={!!s.rot[i]} gone={s.placed.some((p) => p.i === i) || s.drag?.i === i}
+                hot={s.picked === i || (!!s.ghost?.hint && s.ghost.i === i)} weight={!!lv.limit} />
+            ))}
 
-      {/* Main Checkout Scene + Active Bag */}
-      <CheckoutCounterScene>
-        {/* Top contextual banner / inspection bar */}
-        <View style={styles.bannerContainer}>
-          {activeBanner ? (
-            <View
-              style={[
-                styles.bannerBox,
-                activeBanner.tone === 'error'
-                  ? styles.bannerError
-                  : activeBanner.tone === 'warn'
-                  ? styles.bannerWarn
-                  : styles.bannerInfo,
-              ]}
-            >
-              {activeBanner.tone === 'info' ? (
-                <Info size={16} color="#2f5d3a" />
-              ) : (
-                <AlertTriangle
-                  size={16}
-                  color={activeBanner.tone === 'error' ? '#991b1b' : '#78350f'}
-                />
-              )}
-              <Text
-                numberOfLines={2}
-                style={[
-                  styles.bannerText,
-                  activeBanner.tone === 'error'
-                    ? styles.bannerTextError
-                    : activeBanner.tone === 'warn'
-                    ? styles.bannerTextWarn
-                    : styles.bannerTextInfo,
-                ]}
-              >
-                {activeBanner.text}
-              </Text>
+            <View pointerEvents="none" style={styles.row}>
+              {lv.limit
+                ? <>
+                  <WeightBar kg={res.kg[0]} limit={lv.limit} narrow={!!lv.moves} />
+                  {!!lv.moves && <Copy size={15} color="#5b3108">{movesLeft} moves</Copy>}
+                  {bags === 2 && <WeightBar kg={res.kg[1]} limit={lv.limit} narrow={!!lv.moves} />}
+                </>
+                : !!lv.moves && <Copy size={18} color="#5b3108" style={{ flex: 1, textAlign: 'center' }}>{movesLeft} {movesLeft === 1 ? 'move' : 'moves'} left</Copy>}
             </View>
-          ) : selectedInfo ? (
-            <View style={styles.inspectBox}>
-              <Text style={styles.inspectText} numberOfLines={2}>
-                <Text style={styles.inspectBold}>{selectedInfo.spec.name}</Text>
-                <Text style={styles.inspectMuted}>
-                  {' '}
-                  · {selectedInfo.spec.weight} lb · {selectedInfo.spec.ruleHint}
-                </Text>
-              </Text>
-              {selectedInfo.inBagItem && (
-                <Pressable
-                  onPress={handleReturnSelectedToCounter}
-                  style={styles.toCounterBtn}
-                >
-                  <Text style={styles.toCounterText}>To Counter</Text>
-                </Pressable>
-              )}
-            </View>
-          ) : (
-            <View style={styles.ruleStrip}>
-              <Text style={styles.ruleStripText} numberOfLines={1}>
-                {order.ruleIntro ?? order.subtitle}
-              </Text>
-              <Text style={styles.ruleWeightText}>
-                {activeBagValidation.totalWeight}/{activeBagSpec.maxWeight} lb
-              </Text>
-            </View>
-          )}
-        </View>
 
-        {/* Center Bag Stage */}
-        <Pressable
-          onPress={() => setSelectedItemId(null)}
-          onLayout={(e) => {
-            const { width, height } = e.nativeEvent.layout;
-            if (width > 0 && height > 0) {
-              setStageSize((previous) => previous.width === width && previous.height === height ? previous : { width, height });
-            }
-          }}
-          style={styles.stage}
-        >
-          <BagViewport
-            bag={activeBag}
-            validation={activeBagValidation}
-            cellSize={cellSize}
-            theme={activeTheme}
-            storeName={storeName}
-            decoration={bagDecoration}
-            gridAssist={gridAssist}
-            isLifting={isLifting}
-            reducedMotion={settings.reducedMotion}
-            isDraggingAny={dragSession !== null}
-            draggingItemId={dragSession?.instanceId ?? null}
-            selectedItemId={selectedItemId}
-            dragPreview={dragSession?.preview ?? null}
-            hintTarget={hintTarget}
-            lastSettledId={lastSettledId}
-            rejectedItemId={rejectedItemId}
-            tapToPlaceMode={settings.tapToPlace}
-            gridRef={gridRef}
-            onGridLayout={measureAllDropZones}
-            onStartDragFromBag={handleStartDragFromBag}
-            onMoveDrag={handleMoveDrag}
-            onEndDrag={handleEndDrag}
-            onTapBagItem={(item) => {
-              setSelectedItemId(item.instanceId);
-              setFeedbackMsg(null);
-            }}
-            onTapBagCell={handleTapBagCell}
-          />
-        </Pressable>
+            <View style={styles.hud} pointerEvents="box-none">
+              <Chunky tone="white" edge={shop.edge} height={48} radius={16} style={{ width: 48 }} a11y="Pause" testID="pause"
+                onPress={() => { if (s.phase === 'play' || s.phase === 'intro') onPause(true); }}>
+                <Art xml={`<rect x="2" y="1" width="6" height="18" rx="3" fill="${shop.deep}"/><rect x="12" y="1" width="6" height="18" rx="3" fill="${shop.deep}"/>`} box="0 0 20 20" w={20} h={20} />
+              </Chunky>
+              <View style={[styles.title, { backgroundColor: shop.deep }]}><Title size={25} style={{ lineHeight: 30 }}>Order {order.number}</Title></View>
+              <CoinPill coins={progress.coins} edge={shop.edge} />
+            </View>
 
-        {/* Bag Tray: switch bags, add new bags, transfer items */}
-        <View style={styles.bagTrayWrap}>
-          {showBagPicker && (
-            <View style={styles.bagPickerCard}>
-              <View style={styles.bagPickerHeader}>
-                <Text style={styles.bagPickerTitle}>Choose a Bag to Add</Text>
-                <Pressable onPress={() => setShowBagPicker(false)}>
-                  <Text style={styles.bagPickerClose}>Close</Text>
-                </Pressable>
+            <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.bubble, { borderColor: shop.shelf }]}>
+              <Text testID="say" maxFontSizeMultiplier={1.1} style={styles.say}>{s.say}</Text>
+            </View>
+            {s.phase !== 'intro' && s.phase !== 'safe' && <View pointerEvents="none" style={styles.goals}>
+              {goals.map((goal) => <Goal key={goal.text} {...goal} color={shop.deep} />)}
+            </View>}
+
+            <View style={styles.tools} pointerEvents="box-none">
+              <Chunky tone="white" height={66} radius={21} style={{ width: 66, opacity: s.hist.length ? 1 : 0.55 }} a11y="Undo" onPress={undo} testID="undo">
+                <Art xml={UNDO} box="0 0 34 34" w={34} h={34} />
+              </Chunky>
+              <View style={{ width: 66 }}>
+                <Chunky tone="gold" height={66} radius={21} a11y={`Hint, ${s.hints} left`} onPress={hint} testID="hint">
+                  <Art xml={BULB} box="0 0 34 38" w={34} h={38} />
+                </Chunky>
+                <View pointerEvents="none" style={styles.badge}><Text allowFontScaling={false} style={styles.badgeText}>{s.hints}</Text></View>
               </View>
-              <View style={styles.bagPickerOptions}>
-                {allowedBagSpecIds.map((bId) => {
-                  const bSpec = getBagSpec(bId);
-                  return (
-                    <Pressable
-                      key={bId}
-                      onPress={() => handleAddBag(bId)}
-                      style={styles.bagPickerOptionBtn}
-                    >
-                      <Text style={styles.bagPickerOptionText}>
-                        + {bSpec.name} ({bSpec.width}×{bSpec.height} · {bSpec.maxWeight}lb ·{' '}
-                        {bSpec.cost}pt)
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {activeBag.items.length === 0 && allowedBagSpecIds.length > 1 && (
-                <View style={styles.swapRow}>
-                  <Text style={styles.swapLabel}>
-                    Or switch empty Bag{' '}
-                    {state.bags.findIndex((b) => b.bagInstanceId === activeBag.bagInstanceId) +
-                      1}
-                    :
-                  </Text>
-                  <View style={styles.swapButtons}>
-                    {allowedBagSpecIds
-                      .filter((bId) => bId !== activeBag.specId)
-                      .map((bId) => {
-                        const bSpec = getBagSpec(bId);
-                        return (
-                          <Pressable
-                            key={`swap_${bId}`}
-                            onPress={() => handleSwapEmptyBagSpec(bId)}
-                            style={styles.swapBtn}
-                          >
-                            <Text style={styles.swapBtnText}>
-                              Switch to {bSpec.shortName}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                  </View>
-                </View>
-              )}
+              <Chunky tone={full ? 'go' : 'off'} label="LIFT!" size={36} height={66} style={{ flex: 1 }} onPress={liftBag} testID="lift" />
             </View>
-          )}
 
-          <View style={styles.bagTrayRow}>
-            <ScrollView
-              horizontal
-              disableScrollViewPanResponder
-            showsHorizontalScrollIndicator={false}
-              style={styles.bagTabsScroll}
-              contentContainerStyle={styles.bagTabsContent}
-            >
-              {state.bags.map((bag, idx) => {
-                const bSpec = getBagSpec(bag.specId);
-                const bVal = validation.bagResults[bag.bagInstanceId];
-                const isActive = bag.bagInstanceId === activeBag.bagInstanceId;
-                const isDropHover = dragSession?.hoverBagTabId === bag.bagInstanceId;
-
-                return (
-                  <View key={bag.bagInstanceId} style={styles.bagTabItemWrap}>
-                    <Pressable
-                      ref={(el) => {
-                        bagTabRefs.current[bag.bagInstanceId] = el;
-                      }}
-                      collapsable={false}
-                      onLayout={measureAllDropZones}
-                      onPress={() => {
-                        if (settings.tapToPlace && selectedInfo?.inBagItem && !isActive) {
-                          const fit = findBestCellInBag(
-                            bag,
-                            selectedInfo.instanceId,
-                            selectedInfo.spec.id,
-                            selectedInfo.orientation,
-                          );
-                          if (!fit) {
-                            soundEngine.playInvalid();
-                            showTransientMessage(`No open space in ${bSpec.shortName}.`);
-                            return;
-                          }
-                          const placed: PlacedItem = {
-                            instanceId: selectedInfo.instanceId,
-                            specId: selectedInfo.spec.id,
-                            col: fit.col,
-                            row: fit.row,
-                            orientation: selectedInfo.orientation,
-                          };
-                          soundEngine.playPlace(selectedInfo.spec.soundType);
-                          commitState({
-                            ...state,
-                            bags: state.bags.map((b) =>
-                              b.bagInstanceId === bag.bagInstanceId
-                                ? { ...b, items: [...b.items, placed] }
-                                : {
-                                    ...b,
-                                    items: b.items.filter(
-                                      (i) => i.instanceId !== selectedInfo.instanceId,
-                                    ),
-                                  },
-                            ),
-                            activeBagId: bag.bagInstanceId,
-                          });
-                          return;
-                        }
-                        setState((s) => ({ ...s, activeBagId: bag.bagInstanceId }));
-                      }}
-                      style={[
-                        styles.bagTabBtn,
-                        isDropHover
-                          ? styles.bagTabHover
-                          : isActive
-                          ? styles.bagTabActive
-                          : styles.bagTabInactive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.bagTabTitle,
-                          isDropHover
-                            ? styles.bagTabTitleHover
-                            : isActive
-                            ? styles.bagTabTitleActive
-                            : styles.bagTabTitleInactive,
-                        ]}
-                      >
-                        Bag {idx + 1}
-                        {allowedBagSpecIds.length > 1 ? ` · ${bSpec.shortName}` : ''}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.bagTabWeight,
-                          isActive && !isDropHover && styles.bagTabWeightActive,
-                        ]}
-                      >
-                        {bVal.totalWeight}/{bSpec.maxWeight}lb
-                      </Text>
-                      {!bVal.isValid && <AlertTriangle size={13} color="#f59e0b" />}
-                    </Pressable>
-
-                    {state.bags.length > 1 && bag.items.length === 0 && (
-                      <Pressable
-                        onPress={() => handleRemoveEmptyBag(bag.bagInstanceId)}
-                        accessibilityLabel={`Remove empty Bag ${idx + 1}`}
-                        style={styles.removeBagBtn}
-                      >
-                        <Trash2 size={14} color="#6e5d4b" />
-                      </Pressable>
-                    )}
-                  </View>
-                );
-              })}
-            </ScrollView>
-
-            {state.bags.length < order.maxBagsAllowed && (
-              <Pressable
-                onPress={() => {
-                  if (allowedBagSpecIds.length === 1) {
-                    handleAddBag(allowedBagSpecIds[0]);
-                  } else {
-                    setShowBagPicker((v) => !v);
-                  }
-                }}
-                style={styles.addBagBtn}
-              >
-                <Plus size={14} color="#1f472a" />
-                <Text style={styles.addBagText}>Add Bag</Text>
-              </Pressable>
+            {order.number === 1 && !s.touched && s.phase === 'play' && !still && slots[1] && (
+              <Moving still={false} loop ms={2200} path={{ at: [0, 0.15, 0.7, 0.85, 1], x: [0, 0, bagX(0) + 31 - slots[1].x - slots[1].w / 2, bagX(0) + 31 - slots[1].x - slots[1].w / 2, bagX(0) + 31 - slots[1].x - slots[1].w / 2], y: [0, 0, -190, -190, -190], opacity: [1, 1, 1, 1, 0] }}
+                style={{ position: 'absolute', left: slots[1].x + slots[1].w / 2 - 15, top: 700 }}>
+                <Art xml={HAND} box="-4 -6 52 68" w={52} h={68} />
+              </Moving>
             )}
-          </View>
-        </View>
-      </CheckoutCounterScene>
 
-      {/* Conveyor Belt & Counter Tray */}
-      <CheckoutBelt item={nextToScan} scanned={scanned.size} total={order.items.length}
-        disabled={isPaused || isLifting || dragSession !== null}
-        reducedMotion={settings.reducedMotion} onScan={handleScan} />
-      <View
-        ref={counterZoneRef}
-        collapsable={false}
-        onLayout={(e) => {
-          setCounterContainerW(e.nativeEvent.layout.width);
-          measureAllDropZones();
-        }}
-        style={[
-          styles.counterZone,
-          dragSession?.hoverCounter && styles.counterZoneHover,
-        ]}
-      >
-        {trayItems.length === 0 ? (
-          <View style={styles.counterEmpty}>
-            <CheckCircle2 size={16} color="#4a5d3f" />
-            <Text style={styles.counterEmptyText}>
-              {dragSession?.hoverCounter
-                ? 'Release to return item to counter'
-                : nextToScan ? 'Scan groceries to fill this tray.' : 'All groceries packed. Review the bill.'}
-            </Text>
-          </View>
-        ) : (
-          <ScrollView
-            horizontal
-            scrollEnabled={counterOverflows && dragSession === null}
-            disableScrollViewPanResponder
-            showsHorizontalScrollIndicator={false}
-            onContentSizeChange={(w) => setCounterContentW(w)}
-            contentContainerStyle={styles.counterScrollContent}
-          >
-            {trayItems.map((instanceId) => {
-              const specId = orderItemMap[instanceId];
-              const orient = counterOrientations[instanceId] ?? 'upright';
-              return (
-                <CounterItemTile
-                  key={instanceId}
-                  instanceId={instanceId}
-                  specId={specId}
-                  orientation={orient}
-                  isSelected={selectedItemId === instanceId}
-                  isDragged={dragSession?.instanceId === instanceId}
-                  isLifting={isLifting}
-                  isPaused={isPaused}
-                  tapToPlaceMode={settings.tapToPlace}
-                  counterOverflows={counterOverflows}
-                  onSelect={() => {
-                    setSelectedItemId(instanceId);
-                    setFeedbackMsg(null);
-                  }}
-                  onStartDrag={(pageX, pageY, touchX, touchY, art) =>
-                    handleStartDragFromCounter(instanceId, pageX, pageY, touchX, touchY, art)
-                  }
-                  onMoveDrag={handleMoveDrag}
-                  onEndDrag={handleEndDrag}
-                />
-              );
-            })}
-          </ScrollView>
-        )}
-      </View>
+            {s.drag && <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, transform: finger.getTranslateTransform() }}>
+              <ItemArt id={lv.items[s.drag.i]} rot={s.drag.rot} xml={drawItem(lv.items[s.drag.i], s.drag.rot)} />
+            </Animated.View>}
 
-      {/* Bottom Action Controls Bar */}
-      <View style={styles.footer}>
-        <View style={styles.footerTools}>
-          <Pressable
-            onPress={handleRotate}
-            disabled={!selectedInfo?.canRotate || isLifting}
-            accessibilityLabel="Rotate item"
-            style={[
-              styles.rotateBtn,
-              selectedInfo?.canRotate ? styles.rotateBtnEnabled : styles.rotateBtnDisabled,
-            ]}
-          >
-            <RotateCw
-              size={16}
-              color={selectedInfo?.canRotate ? '#1e40af' : '#9e8f7d'}
-            />
-            <Text
-              style={[
-                styles.rotateBtnText,
-                selectedInfo?.canRotate
-                  ? styles.rotateBtnTextEnabled
-                  : styles.rotateBtnTextDisabled,
-              ]}
-            >
-              Rotate
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleUndo}
-            disabled={undoStack.length === 0 || isLifting}
-            accessibilityLabel="Undo last move"
-            style={[
-              styles.iconToolBtn,
-              undoStack.length > 0 ? styles.iconToolEnabled : styles.iconToolDisabled,
-            ]}
-          >
-            <Undo2 size={16} color={undoStack.length > 0 ? '#2b241c' : '#a39684'} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => setGridAssist((g) => !g)}
-            accessibilityLabel="Toggle grid assist"
-            style={[
-              styles.iconToolBtn,
-              gridAssist ? styles.gridBtnActive : styles.iconToolEnabled,
-            ]}
-          >
-            <Grid3X3 size={16} color={gridAssist ? '#ffffff' : '#2b241c'} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => setShowResetConfirm(true)}
-            disabled={isLifting}
-            accessibilityLabel="Reset order"
-            style={[styles.iconToolBtn, styles.iconToolEnabled]}
-          >
-            <RotateCcw size={16} color="#2b241c" />
-          </Pressable>
-        </View>
-
-        <Pressable
-          onPress={handleLiftBags}
-          disabled={isLifting}
-          style={[
-            styles.liftBtn,
-            validation.canSubmit ? styles.liftBtnReady : styles.liftBtnBlocked,
-          ]}
-        >
-          <Text
-            style={[
-              styles.liftBtnText,
-              validation.canSubmit ? styles.liftBtnTextReady : styles.liftBtnTextBlocked,
-            ]}
-          >
-            {isLifting ? 'Paid' : 'Review bill'}
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* Floating Dragged Sprite */}
-      {dragSession && (
-        <Animated.View
-          renderToHardwareTextureAndroid
-          shouldRasterizeIOS
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            zIndex: 90,
-            left: 0,
-            top: 0,
-            width:
-              getFootprint(dragSession.specId, dragSession.orientation).width * cellSize,
-            height:
-              getFootprint(dragSession.specId, dragSession.orientation).height * cellSize,
-            transformOrigin: 'top left',
-            transform: [...dragPosition.getTranslateTransform(), { scale: dragScale }],
-          }}
-        >
-          <GroceryArt
-            specId={dragSession.specId}
-            orientation={dragSession.orientation}
-            showShadow={true}
-            isDragging={true}
-          />
-        </Animated.View>
-      )}
-
-      {/* Reset Confirmation Modal */}
-      <Modal
-        visible={showResetConfirm}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowResetConfirm(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Reset Order?</Text>
-            <Text style={styles.modalDesc}>
-              Return all groceries to the counter and clear saved progress for this order.
-            </Text>
-            <View style={styles.modalBtnRow}>
-              <Pressable
-                onPress={() => setShowResetConfirm(false)}
-                style={styles.modalCancelBtn}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setShowResetConfirm(false);
-                  onResetOrder();
-                }}
-                style={styles.modalDangerBtn}
-              >
-                <Text style={styles.modalDangerText}>Reset</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Pause Modal */}
-      <Modal
-        visible={isPaused}
-        transparent
-        animationType="fade"
-        onRequestClose={() => onPauseToggle(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { gap: 10 }]}>
-            <Text style={[styles.modalTitle, { textAlign: 'center' }]}>
-              Checkout Paused
-            </Text>
-            <Pressable
-              onPress={() => onPauseToggle(false)}
-              style={styles.pausePrimaryBtn}
-            >
-              <Text style={styles.pausePrimaryText}>Resume</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                onPauseToggle(false);
-                onResetOrder();
-              }}
-              style={styles.pauseSecondaryBtn}
-            >
-              <Text style={styles.pauseSecondaryText}>Restart Order</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                onPauseToggle(false);
-                onOpenSettings();
-              }}
-              style={styles.pauseSecondaryBtn}
-            >
-              <Text style={styles.pauseSecondaryText}>Settings</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                onPauseToggle(false);
-                onExitHome();
-              }}
-              style={styles.pauseExitBtn}
-            >
-              <Text style={styles.pauseExitText}>
-                Main Menu
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+            {s.phase === 'intro' && !paused && (
+              <Sheet size={area} still={still} height={262}>
+                <Title size={34} color={INK} style={{ textAlign: 'left' }}>{lv.name}</Title>
+                <Copy size={19} style={{ flex: 1, marginTop: 6, fontFamily: FONT.bold }}>{lv.story}</Copy>
+                <Chunky label="Start packing" testID="begin" onPress={() => { set({ phase: 'play', say: lv.say }); soundEngine.playPickup(); }} />
+              </Sheet>
+            )}
+            {s.fail && (
+              <Sheet size={area} still={still} height={224}>
+                <Title size={38} color="#c22a20">{s.fail.title}</Title>
+                <Copy style={{ textAlign: 'center', flex: 1, marginTop: 6, fontFamily: FONT.bold }}>{s.fail.text}</Copy>
+                <Chunky label={s.fail.canFix ? 'Fix it' : 'Start over'} onPress={afterFail} testID="fix" />
+              </Sheet>
+            )}
+            {paused && (s.phase === 'play' || s.phase === 'intro') && (
+              <>
+                <View style={[styles.dim, { left: -area.side, right: -area.side, bottom: -area.below }]} />
+                <Sheet size={area} still={still} height={356} style={{ gap: 12 }}>
+                  <Title size={34} color={INK}>Taking a break</Title>
+                  <Chunky label="Keep playing" onPress={() => onPause(false)} testID="resume" />
+                  <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="Start this order over" onPress={() => restart(0, HINTS_PER_ORDER)} testID="restart" />
+                  <View style={{ flexDirection: 'row', gap: 12 }}>
+                    <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="Settings" onPress={onSettings} style={{ flex: 1 }} />
+                    <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="All shops" onPress={onHome} style={{ flex: 1 }} testID="home" />
+                  </View>
+                </Sheet>
+              </>
+            )}
+          </>
+        );
+      }}</Stage>
     </View>
   );
-};
-
-interface CounterItemTileProps {
-  instanceId: string;
-  specId: string;
-  orientation: Orientation;
-  isSelected: boolean;
-  isDragged: boolean;
-  isLifting: boolean;
-  isPaused: boolean;
-  tapToPlaceMode: boolean;
-  counterOverflows: boolean;
-  onSelect: () => void;
-  onStartDrag: (pageX: number, pageY: number, touchX: number, touchY: number, art: WindowRect | null) => void;
-  onMoveDrag: (pageX: number, pageY: number) => void;
-  onEndDrag: (cancelled?: boolean) => void;
 }
 
-const CounterItemTile: React.FC<CounterItemTileProps> = ({
-  specId,
-  orientation,
-  isSelected,
-  isDragged,
-  isLifting,
-  isPaused,
-  tapToPlaceMode,
-  counterOverflows,
-  onSelect,
-  onStartDrag,
-  onMoveDrag,
-  onEndDrag,
-}) => {
-  const spec = getGrocerySpec(specId);
+/** Belt cards. Wide items get a wider card when the belt is crowded. */
+function beltSlots(items: ItemId[]) {
+  const n = items.length, gap = n > 6 ? 4 : 8, room = n > 6 ? 374 : 358;
+  const share = items.map<number>((id) => n > 5 && ITEMS[id].w === 2 ? 1.6 : 1);
+  const unit = Math.min(70, (room - gap * (n - 1)) / share.reduce((a, b) => a + b)), widths = share.map((k) => Math.min(76, unit * k));
+  let x = 195 - (widths.reduce((a, b) => a + b) + gap * (n - 1)) / 2;
+  return widths.map((w) => { const slot = { x, w }; x += w + gap; return slot; });
+}
 
-  const artRef = useRef<React.ComponentRef<typeof View> | null>(null);
-  const touch = useRef({ x: 0, y: 0, art: null as WindowRect | null });
-  const cbRef = useRef({
-    isLifting,
-    isPaused,
-    tapToPlaceMode,
-    counterOverflows,
-    onSelect,
-    onStartDrag,
-    onMoveDrag,
-    onEndDrag,
-  });
-  cbRef.current = {
-    isLifting,
-    isPaused,
-    tapToPlaceMode,
-    counterOverflows,
-    onSelect,
-    onStartDrag,
-    onMoveDrag,
-    onEndDrag,
-  };
+function fact(id: ItemId, item: Item): string {
+  if (item.frozen) return `${item.name}: must touch an ice pack.`;
+  if (item.cold) return 'Ice pack: keeps ice cream cold.';
+  if (item.hot) return 'Coffee: hot! It melts ice cream.';
+  if (item.grows) return 'Magic egg: needs an empty space above.';
+  if (id === 'balloon') return 'Balloon: makes a bag 3 lighter.';
+  if (id === 'soap') return 'Soap: keep it away from food.';
+  return item.holds ? `${item.name}: weighs ${item.kg}, can carry ${item.holds}.` : `${item.name}: nothing on top!`;
+}
 
-  const dragging = useRef(false);
-  const enabled = !isLifting && !isPaused;
+function whatWentWrong(r: Check, { name, wish }: Order['level'], idOf: (i: number) => ItemId) {
+  if (r.heavy.length) return { title: 'The bag ripped!', text: 'It was carrying too much weight.' };
+  if (r.crushed.length) {
+    const id = idOf(r.crushed[0]);
+    return { title: id === 'eggs' ? 'Crack!' : 'Squish!', text: `The ${ITEMS[id].name.toLowerCase()} got crushed. Put lighter things on top.` };
+  }
+  if (r.hot.length) return { title: 'It melted!', text: 'Hot coffee touched something frozen. Move them apart.' };
+  if (r.warm.length) return { title: 'It melted!', text: 'Every frozen treat must touch an ice pack.' };
+  if (r.stuck.length) return { title: 'No room!', text: 'The dinosaur needs an empty space above its egg.' };
+  if (r.soapy.length) return { title: 'Yuck!', text: 'Soap touched the food. Put a sponge between them.' };
+  const names = (wish?.beside ?? (wish?.top ? [wish.top] : [])).map((id) => ITEMS[id].name.toLowerCase());
+  return { title: 'Not quite!', text: wish?.top ? `${name} wants the ${names[0]} on top, with nothing above it.` : `${name} wants the ${names.join(' and ')} touching.` };
+}
 
+function goalsFor(items: ItemId[], wish: Order['level']['wish'], placed: Placed[], res: Check) {
+  const first = (key: 'frozen' | 'grows') => items.find((id) => ITEMS[id][key]);
+  const packed = (key: 'frozen' | 'grows') => placed.filter((p) => ITEMS[items[p.i]][key]).length === items.filter((id) => ITEMS[id][key]).length;
+  const frozen = first('frozen'), list: { ids: ItemId[]; text: string; done: boolean }[] = [];
+  if (wish) list.push({ ids: wish.beside ?? [wish.top], text: wish.top ? 'on top' : 'together', done: res.wish });
+  if (frozen) list.push({ ids: [frozen, 'ice'], text: 'stay cold', done: packed('frozen') && !res.warm.length && !res.hot.length });
+  if (first('grows')) list.push({ ids: ['dino'], text: 'space above', done: packed('grows') && !res.stuck.length });
+  return list;
+}
+
+/** Item art with room around it for a dinosaur, a splash or a dashed box. */
+function ItemArt({ id, rot, xml }: { id: ItemId; rot: boolean; xml: string }) {
+  const { w, h } = size(id, rot), W = w * CELL + 48, H = h * CELL + 94;
+  return <Art xml={xml} box={`-24 -70 ${W} ${H}`} w={W} h={H} style={{ position: 'absolute', left: -24, top: -70 }} />;
+}
+
+function Bag({ x, y, bag, play: { phase, placed, fresh, ghost }, res, level, colors, lift, still }: {
+  x: number; y: number; bag: number; play: Play; res: Check; level: Order['level']; colors: BagColors; lift: Animated.Value; still: boolean;
+}) {
+  const w = level.cols * CELL, h = level.rows * CELL, broken = phase === 'broken', ripped = broken && res.heavy.includes(bag);
+  const xml = useMemo(() => openBag(colors, level.cols, level.rows, ripped), [colors, level.cols, level.rows, ripped]);
+  const moving = phase === 'lift' || phase === 'safe' || broken;
   return (
-    <View accessible accessibilityRole="button" accessibilityLabel={spec.name}
-      accessibilityState={{ selected: isSelected, disabled: !enabled }}
-      onAccessibilityTap={onSelect}
-      onStartShouldSetResponder={() => enabled}
-      onResponderTerminationRequest={() => !dragging.current}
-      onResponderGrant={(event) => {
-        const { pageX, pageY } = event.nativeEvent;
-        const pickup = { x: pageX, y: pageY, art: null as WindowRect | null };
-        touch.current = pickup;
-        dragging.current = false;
-        artRef.current?.measure((_left, _top, width, height, x, y) => {
-          if (width > 0 && height > 0) pickup.art = { x, y, width, height };
-        });
-      }}
-      onResponderMove={(event) => {
-        const cb = cbRef.current;
-        if (cb.isPaused || cb.isLifting || cb.tapToPlaceMode) return;
-        const { pageX, pageY } = event.nativeEvent;
-        if (dragging.current) {
-          cb.onMoveDrag(pageX, pageY);
-          return;
-        }
-        const pickup = touch.current;
-        const dx = Math.abs(pageX - pickup.x);
-        const dy = Math.abs(pageY - pickup.y);
-        if (dy >= 5 && (!cb.counterOverflows || dy >= dx * 0.8) || !cb.counterOverflows && dx >= 7) {
-          dragging.current = true;
-          cb.onStartDrag(pageX, pageY, pickup.x, pickup.y, pickup.art);
-        }
-      }}
-      onResponderRelease={(event) => {
-        const cb = cbRef.current;
-        if (dragging.current) {
-          dragging.current = false;
-          cb.onMoveDrag(event.nativeEvent.pageX, event.nativeEvent.pageY);
-          cb.onEndDrag();
-        } else if (enabled) cb.onSelect();
-      }}
-      onResponderTerminate={() => {
-        if (!dragging.current) return;
-        dragging.current = false;
-        cbRef.current.onEndDrag(true);
-      }}
-      style={[styles.counterTile, isSelected ? styles.counterTileSelected : styles.counterTileIdle]}>
-      <View pointerEvents="none" style={{ opacity: isDragged ? 0 : 1 }}>
-        <View ref={artRef} collapsable={false} style={styles.counterTileArt}>
-          <GroceryArt specId={specId} orientation={orientation} showShadow={false} />
-        </View>
-        <View style={styles.counterTileMeta}>
-          <Text style={styles.counterTileName}>{spec.shortName}</Text>
-          <Text style={styles.counterTileWeight}>{spec.weight}lb</Text>
-        </View>
-
-        {spec.requiresInsulated && (
-          <View style={styles.counterColdBadge}>
-            <Snowflake size={10} color="#ffffff" />
-          </View>
-        )}
-        {spec.allowedOrientations.length === 1 &&
-          spec.footprints.upright.height > 1 && (
-            <View style={styles.counterUprightBadge}>
-              <ArrowUp size={10} color="#5c4d3c" />
+    <>
+      <Art xml={`<ellipse cx="${w / 2 + 28}" cy="11" rx="${w / 2 + 28}" ry="11" fill="#c98a45" fill-opacity="0.45"/>`} box={`0 0 ${w + 56} 22`} w={w + 56} h={22}
+        style={{ position: 'absolute', left: x - 28, top: 603 }} />
+      <Animated.View pointerEvents="none" style={{ position: 'absolute', left: x, top: y, width: w, height: h, transformOrigin: '50% 0', transform: [
+        { translateY: lift.interpolate({ inputRange: [0, 0.1, 0.35, 0.55, 1], outputRange: [0, 8, -52, -58, -58] }) },
+        { rotate: lift.interpolate({ inputRange: [0, 0.1, 0.35, 0.55, 0.75, 0.9, 1], outputRange: ['0deg', '0deg', '-3deg', '3deg', '-2.5deg', '0deg', '0deg'] }) },
+      ] }}>
+        <Art xml={xml} box={`-40 -72 ${w + 80} ${h + 116}`} w={w + 80} h={h + 116} style={{ position: 'absolute', left: -40, top: -72 }} />
+        {ghost?.bag === bag && <GhostBox ghost={ghost} level={level} still={still} />}
+        {placed.filter((p) => p.bag === bag).map((p, k) => {
+          const id = level.items[p.i], item = ITEMS[id], s = size(id, p.rot);
+          const melt = res.hot.includes(p.i), warm = res.warm.includes(p.i), stuck = res.stuck.includes(p.i), hurt = res.crushed.includes(p.i);
+          const burst = broken && !ripped && (hurt || melt || warm || stuck);
+          const hatched = !!item.grows && moving && !stuck && !ripped;
+          const art = burst ? drawBroken(id, p.rot)
+            : hatched ? drawDino('happy')
+            : drawItem(id, p.rot, hurt || melt || stuck || ripped ? 'scared' : res.soapy.includes(p.i) ? 'yuck' : 'happy')
+              + (item.frozen ? (melt || warm ? DRIP : FROST) : '')
+              + (item.grows && !stuck ? '<rect x="5" y="-57" width="52" height="52" rx="12" fill="#c9f29b" fill-opacity="0.22" stroke="#c9f29b" stroke-width="3" stroke-dasharray="7 6"/>' : '');
+          const box = { width: s.w * CELL, height: s.h * CELL };
+          const picture = <ItemArt id={id} rot={p.rot} xml={art} />;
+          const fell = fresh?.i === p.i ? fresh.drop : 0;
+          const spin = k % 2 ? '140deg' : '-120deg';
+          return (
+            <View key={`${p.i}.${p.col}.${p.row}.${p.rot}`} style={[{ position: 'absolute', left: p.col * CELL, top: h - (p.row + s.h) * CELL }, box]}>
+              {ripped ? <Moving key="spill" still={still} ms={900} easing={Easing.in(Easing.quad)} path={{ x: [0, (k % 3 - 1) * 50], y: [0, 420], rotate: ['0deg', spin] }} style={box}>{picture}</Moving>
+                : burst ? <Moving key="burst" still={still} ms={350} path={{ at: [0, 0.6, 1], scaleX: [0.4, 1.15, 1], scaleY: [1.3, 0.85, 1] }} origin="50% 100%" style={box}>{picture}</Moving>
+                : hatched ? <Moving key="hatch" still={still} ms={450} delay={950} path={{ at: [0, 0.7, 1], scaleX: [0.7, 1.08, 1], scaleY: [0.2, 1.12, 1] }} origin="50% 100%" style={box}>{picture}</Moving>
+                : <Moving key="rest" still={still || !fell} ms={Math.min(320, 100 + fell / 1.4)} easing={Easing.in(Easing.quad)} path={{ y: [-fell, 0] }} style={box}>
+                  <Moving still={still || !fell} ms={220} delay={Math.min(320, 100 + fell / 1.4)} path={{ at: [0, 0.4, 1], scaleX: [1, 1.08, 1], scaleY: [1, 0.86, 1] }} origin="50% 100%" style={box}>{picture}</Moving>
+                </Moving>}
             </View>
-          )}
-      </View>
+          );
+        })}
+      </Animated.View>
+    </>
+  );
+}
+
+function GhostBox({ ghost, level, still }: { ghost: Ghost; level: Order['level']; still: boolean }) {
+  const s = size(level.items[ghost.i], ghost.rot), blocked = ghost.row < 0, w = s.w * CELL, h = s.h * CELL;
+  const top = blocked ? -12 : level.rows * CELL - (ghost.row + s.h) * CELL;
+  return (
+    <Moving key={ghost.hint ? 'hint' : 'aim'} still={still || !ghost.hint} loop ms={800} path={{ opacity: ghost.hint ? [1, 0.35, 1] : [1, 1] }}
+      style={{ position: 'absolute', left: ghost.col * CELL, top }}>
+      <Art xml={`<rect x="3" y="3" width="${w - 6}" height="${h - 6}" rx="12" fill="${blocked ? '#ff4b3e' : '#fff'}" fill-opacity="0.28" stroke="${blocked ? '#ffd9d2' : '#fff'}" stroke-width="3" stroke-dasharray="9 7"/>`}
+        box={`0 0 ${w} ${h}`} w={w} h={h} />
+    </Moving>
+  );
+}
+
+export function CoinPill({ coins, edge }: { coins: number; edge: string }) {
+  return (
+    <View accessible accessibilityLabel={`${coins} coins`} style={[styles.coins, { borderColor: edge }]}>
+      <Coin size={30} /><Text maxFontSizeMultiplier={1.1} style={styles.coinText}>{coins}</Text>
     </View>
   );
-};
+}
+
+const UNDO = '<path d="M13 6L5 14l8 8M6 14h14a8 8 0 0 1 0 16h-6" fill="none" stroke="#1f5f66" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>';
+const BULB = '<path d="M17 2a13 13 0 0 1 7 24v3H10v-3a13 13 0 0 1 7 -24Z" fill="#fff" stroke="#7a4b00" stroke-width="3.5"/><path d="M12 34h10" stroke="#7a4b00" stroke-width="4" stroke-linecap="round"/>';
+const HAND = '<path d="M10 4a7 7 0 0 1 14 0v20l14 3q9 3 8 12l-3 18H16L2 38q-3 -8 5 -9l3 3Z" fill="#fff" stroke="#123f42" stroke-width="3.5" stroke-linejoin="round"/>';
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#efe8da',
-    position: 'relative',
-  },
-  header: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#fbf8f2',
-    borderBottomWidth: 1,
-    borderBottomColor: '#d6cbb8',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    zIndex: 20,
-  },
-  headerLeft: {
-    flex: 1,
-    minWidth: 0,
-  },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  orderNumText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#6e5d4b',
-  },
-  headerDot: {
-    color: '#b8aa93',
-  },
-  orderTitleText: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#2b241c',
-  },
-  masteryText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#2f5d3a',
-    marginTop: 1,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  hintBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#fffbeb',
-    borderWidth: 1,
-    borderColor: '#f59e0b',
-  },
-  hintBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#92400e',
-  },
-  pauseBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#f4efe4',
-    borderWidth: 1,
-    borderColor: '#d6cbb8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bannerContainer: {
-    paddingHorizontal: 12,
-    paddingTop: 5,
-    height: 57,
-    justifyContent: 'center',
-    zIndex: 20,
-  },
-  bannerBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  bannerError: {
-    backgroundColor: '#fef2f2',
-    borderColor: '#fca5a5',
-  },
-  bannerWarn: {
-    backgroundColor: '#fffbeb',
-    borderColor: '#fcd34d',
-  },
-  bannerInfo: {
-    backgroundColor: '#fbf8f2',
-    borderColor: '#d6cbb8',
-  },
-  bannerText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 16,
-  },
-  bannerTextError: {
-    color: '#7f1d1d',
-  },
-  bannerTextWarn: {
-    color: '#78350f',
-  },
-  bannerTextInfo: {
-    color: '#2b241c',
-  },
-  inspectBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: 'rgba(251,248,242,0.95)',
-    borderWidth: 1,
-    borderColor: '#d6cbb8',
-  },
-  inspectText: {
-    flex: 1,
-    fontSize: 12,
-  },
-  inspectBold: {
-    fontWeight: '700',
-    color: '#2b241c',
-  },
-  inspectMuted: {
-    color: '#6e5d4b',
-  },
-  toCounterBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: '#efe8d8',
-  },
-  toCounterText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#2b241c',
-  },
-  ruleStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: 'rgba(251,248,242,0.88)',
-    borderWidth: 1,
-    borderColor: '#dfd5c3',
-  },
-  ruleStripText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#5c4d3c',
-  },
-  ruleWeightText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#5c4d3c',
-    marginLeft: 8,
-  },
-  stage: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-  },
-  bagTrayWrap: {
-    paddingHorizontal: 12,
-    paddingBottom: 8,
-    zIndex: 30,
-    position: 'relative',
-  },
-  bagPickerCard: {
-    position: 'absolute',
-    bottom: '100%',
-    marginBottom: 8,
-    left: 12,
-    right: 12,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#fbf8f2',
-    borderWidth: 1,
-    borderColor: '#b9a88d',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    gap: 8,
-    zIndex: 40,
-  },
-  bagPickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  bagPickerTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#2b241c',
-  },
-  bagPickerClose: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#6e5d4b',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  bagPickerOptions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  bagPickerOptionBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbbda4',
-  },
-  bagPickerOptionText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#2b241c',
-  },
-  swapRow: {
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#e5dccb',
-    gap: 6,
-  },
-  swapLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#6e5d4b',
-  },
-  swapButtons: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  swapBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: '#efe8d8',
-  },
-  swapBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#2b241c',
-  },
-  bagTrayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  bagTabsScroll: {
-    flex: 1,
-  },
-  bagTabsContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 2,
-  },
-  bagTabItemWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  bagTabBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  bagTabActive: {
-    backgroundColor: '#2b241c',
-    borderColor: '#2b241c',
-  },
-  bagTabInactive: {
-    backgroundColor: '#fbf8f2',
-    borderColor: '#cbbda4',
-  },
-  bagTabHover: {
-    backgroundColor: '#d1fae5',
-    borderColor: '#047857',
-  },
-  bagTabTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  bagTabTitleActive: {
-    color: '#ffffff',
-  },
-  bagTabTitleInactive: {
-    color: '#2b241c',
-  },
-  bagTabTitleHover: {
-    color: '#064e3b',
-  },
-  bagTabWeight: {
-    fontSize: 11,
-    color: '#6e5d4b',
-  },
-  bagTabWeightActive: {
-    color: '#d6d3d1',
-  },
-  removeBagBtn: {
-    marginLeft: 2,
-    padding: 6,
-    borderRadius: 6,
-  },
-  addBagBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#2f5d3a',
-    backgroundColor: '#eaf4ed',
-  },
-  addBagText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#1f472a',
-  },
-  counterZone: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    backgroundColor: '#dcd4c4',
-    borderBottomWidth: 1,
-    borderBottomColor: '#bfb49f',
-  },
-  counterZoneHover: {
-    backgroundColor: '#fef3c7',
-    borderColor: '#d97706',
-  },
-  counterEmpty: {
-    height: 61,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  counterEmptyText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#4a5d3f',
-  },
-  counterScrollContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minHeight: 61,
-  },
-  counterTile: {
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 12,
-    borderWidth: 1,
-    minWidth: 78,
-    height: 61,
-  },
-  counterTileSelected: {
-    backgroundColor: '#fffdf8',
-    borderColor: '#1e40af',
-    borderWidth: 2,
-  },
-  counterTileIdle: {
-    backgroundColor: '#fbf8f2',
-    borderColor: '#c8b99e',
-  },
-  counterTileArt: {
-    width: 48,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  counterTileMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  counterTileName: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#2b241c',
-  },
-  counterTileWeight: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#6e5d4b',
-  },
-  counterColdBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    padding: 2,
-    borderRadius: 999,
-    backgroundColor: '#0369a1',
-  },
-  counterUprightBadge: {
-    position: 'absolute',
-    top: 4,
-    left: 4,
-    opacity: 0.7,
-  },
-  footer: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#fbf8f2',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    zIndex: 20,
-  },
-  footerTools: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  rotateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  rotateBtnEnabled: {
-    backgroundColor: '#ebf4ff',
-    borderColor: '#2b6cb0',
-  },
-  rotateBtnDisabled: {
-    backgroundColor: '#f4efe4',
-    borderColor: '#dfd5c3',
-  },
-  rotateBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  rotateBtnTextEnabled: {
-    color: '#1e40af',
-  },
-  rotateBtnTextDisabled: {
-    color: '#9e8f7d',
-  },
-  iconToolBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconToolEnabled: {
-    backgroundColor: '#ffffff',
-    borderColor: '#c8b99e',
-  },
-  iconToolDisabled: {
-    backgroundColor: '#f4efe4',
-    borderColor: '#dfd5c3',
-  },
-  gridBtnActive: {
-    backgroundColor: '#2b241c',
-    borderColor: '#2b241c',
-  },
-  liftBtn: {
-    flex: 1,
-    maxWidth: 156,
-    paddingVertical: 11,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  liftBtnReady: {
-    backgroundColor: '#2f5d3a',
-  },
-  liftBtnBlocked: {
-    backgroundColor: '#d9d0be',
-    borderWidth: 1,
-    borderColor: '#c2b59f',
-  },
-  liftBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  liftBtnTextReady: {
-    color: '#ffffff',
-  },
-  liftBtnTextBlocked: {
-    color: '#5c4d3c',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.48)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 320,
-    borderRadius: 16,
-    backgroundColor: '#fbf8f2',
-    borderWidth: 1,
-    borderColor: '#d6cbb8',
-    padding: 20,
-    gap: 14,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#2b241c',
-  },
-  modalDesc: {
-    fontSize: 12,
-    color: '#5c4d3c',
-    lineHeight: 17,
-  },
-  modalBtnRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  modalCancelBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#c8b99e',
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-  },
-  modalCancelText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#2b241c',
-  },
-  modalDangerBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#b91c1c',
-    alignItems: 'center',
-  },
-  modalDangerText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#ffffff',
-  },
-  pausePrimaryBtn: {
-    width: '100%',
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#2f5d3a',
-    alignItems: 'center',
-  },
-  pausePrimaryText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  pauseSecondaryBtn: {
-    width: '100%',
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#c8b99e',
-    alignItems: 'center',
-  },
-  pauseSecondaryText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#2b241c',
-  },
-  pauseExitBtn: {
-    width: '100%',
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#f4efe4',
-    alignItems: 'center',
-  },
-  pauseExitText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#5c4d3c',
-  },
+  hud: { position: 'absolute', left: 16, right: 16, top: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  title: { paddingHorizontal: 22, paddingVertical: 8, borderRadius: 18 },
+  coins: { height: 54, paddingLeft: 8, paddingRight: 14, borderRadius: 16, backgroundColor: '#fff', borderBottomWidth: 5, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  coinText: { fontFamily: FONT.black, fontSize: 19, color: INK },
+  bubble: { position: 'absolute', left: 178, top: 98, width: 196, paddingHorizontal: 16, paddingVertical: 11, borderRadius: 22, borderBottomLeftRadius: 6, backgroundColor: '#fff', borderBottomWidth: 5 },
+  say: { fontFamily: FONT.black, fontSize: 18, lineHeight: 23, color: INK },
+  goals: { position: 'absolute', right: 16, top: 190, alignItems: 'flex-end', gap: 6 },
+  row: { position: 'absolute', left: 16, right: 16, top: 622, height: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  tools: { position: 'absolute', left: 16, right: 16, top: 756, flexDirection: 'row', gap: 12 },
+  badge: { position: 'absolute', right: -7, top: -8, width: 27, height: 27, borderRadius: 14, backgroundColor: '#d3264f', alignItems: 'center', justifyContent: 'center' },
+  badgeText: { fontFamily: FONT.black, fontSize: 16, lineHeight: 21, color: '#fff' },
+  dim: { position: 'absolute', top: 0, backgroundColor: '#0b2c2e99', zIndex: 25 },
 });

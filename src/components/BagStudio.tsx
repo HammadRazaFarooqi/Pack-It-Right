@@ -1,21 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Coins, Play, X } from 'lucide-react-native';
-import { getBagSpec } from '../domain/catalog';
-import { BAG_EXTRAS, BAG_TEXT_PRICE, cleanPrintText } from '../domain/customization';
-import type { BagExtraId } from '../domain/customization';
-import { STYLE_PRICES } from '../domain/checkout';
-import type { CosmeticBagTheme, PlayerProgress } from '../domain/types';
+import { BAG_EXTRAS, BAG_TEXT_PRICE, cleanPrintText, STYLE_PRICES } from '../domain/customization';
+import type { BagExtraId, CosmeticBagTheme } from '../domain/customization';
+import type { PlayerProgress } from '../domain/progress';
 import { BagColorPicker } from './BagColorPicker';
-import { ClosedBagPreview } from './art/BagArt';
+import { ClosedBag } from './ClosedBag';
 
 const stylesForSale = [
-  { id: 'classic_kraft', label: 'Classic Kraft', swatch: '#c49a67' },
-  { id: 'bakery_stripe', label: 'Bakery Stripe', swatch: '#983c35' },
-  { id: 'market_olive', label: 'Market Olive', swatch: '#526642' },
+  { id: 'classic_kraft', label: 'Classic Kraft', swatch: '#e9a24f' },
+  { id: 'bakery_stripe', label: 'Bakery Stripe', swatch: '#ef7b6d' },
+  { id: 'market_olive', label: 'Market Olive', swatch: '#94b157' },
 ] as const;
-
-const previewBag = getBagSpec('kraft_generous');
 
 interface Props {
   visible: boolean;
@@ -23,7 +19,6 @@ interface Props {
   onSelect: (theme: CosmeticBagTheme) => void;
   adBusy: boolean;
   onRewardStyle: (theme: CosmeticBagTheme) => void;
-  onRewardUpgrade: () => void;
   onExtra: (id: BagExtraId) => void;
   onBagText: (text: string) => void;
   onCustomColor: (color: string) => void;
@@ -31,7 +26,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function BagStudio({ visible, progress, onSelect, adBusy, onRewardStyle, onRewardUpgrade, onExtra, onBagText, onCustomColor, onStoreNameChange, onClose }: Props) {
+export function BagStudio({ visible, progress, onSelect, adBusy, onRewardStyle, onExtra, onBagText, onCustomColor, onStoreNameChange, onClose }: Props) {
   const [name, setName] = useState(progress.storeName);
   const [picking, setPicking] = useState(false);
   const [previewColor, setPreviewColor] = useState<string>();
@@ -68,13 +63,13 @@ export function BagStudio({ visible, progress, onSelect, adBusy, onRewardStyle, 
             </Pressable>
           </View>
           <View style={styles.preview} pointerEvents="none">
-            <ClosedBagPreview spec={previewBag} theme={progress.activeTheme}
+            <ClosedBag theme={progress.activeTheme}
               storeName={name.trim()} decoration={{ ...progress.bagDecoration,
                 customColor: previewColor ?? progress.bagDecoration.customColor, text: cleanNote }} />
           </View>
           <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} contentContainerStyle={styles.body}>
             <View>
-              <Text style={styles.label}>Store name</Text>
+              <Text style={styles.label}>Shop name</Text>
               <View style={styles.nameRow}>
                 <TextInput accessibilityLabel="Store name" style={styles.input} value={name}
                   maxLength={18} placeholder="Fresh Market" placeholderTextColor="#786652"
@@ -109,21 +104,6 @@ export function BagStudio({ visible, progress, onSelect, adBusy, onRewardStyle, 
                 </View>
               );
             })}
-            <View style={styles.offerRow}>
-              <View style={[styles.styleRow, styles.bagOffer]}>
-                <View style={styles.bagText}>
-                  <Text style={styles.styleName}>Large bag upgrade</Text>
-                  <Text style={styles.styleStatus}>16 lb · available on eligible orders</Text>
-                </View>
-              </View>
-              {progress.unlockedBagUpgrade
-                ? <Text style={styles.watchText}>Unlocked</Text>
-                : <Pressable accessibilityLabel="Watch ad to unlock large bag"
-                    disabled={adBusy} style={styles.watch} onPress={onRewardUpgrade}>
-                    <Play size={15} color="#28553a" />
-                    <Text style={styles.watchText}>Watch</Text>
-                  </Pressable>}
-            </View>
             {([['color', 'Bag color'], ['pattern', 'Pattern'], ['sticker', 'Stickers & emojis']] as const).map(([group, label]) => (
               <View key={group}>
                 <Text style={styles.label}>{label}</Text>
@@ -177,36 +157,35 @@ export function BagStudio({ visible, progress, onSelect, adBusy, onRewardStyle, 
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16, backgroundColor: '#171c19a6' },
-  card: { width: '100%', maxWidth: 430, maxHeight: '94%', backgroundColor: '#fff8ec', borderRadius: 16, overflow: 'hidden' },
+  card: { width: '100%', maxWidth: 430, maxHeight: '94%', backgroundColor: '#fff6e6', borderRadius: 26, overflow: 'hidden' },
   header: { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: '#e4d8c4' },
-  title: { flex: 1, fontWeight: '900', fontSize: 22, color: '#263e2d' },
+  title: { flex: 1, fontFamily: 'LilitaOne', fontSize: 26, color: '#123f42' },
   balance: { flexDirection: 'row', gap: 5, alignItems: 'center', backgroundColor: '#fae9c6', borderRadius: 10, padding: 8 },
-  balanceText: { fontWeight: '800', color: '#784b13' },
+  balanceText: { fontFamily: 'NunitoExtraBold', color: '#784b13' },
   close: { padding: 8 },
   scroll: { flexGrow: 0, flexShrink: 1 },
   body: { padding: 14, gap: 9 },
-  preview: { alignSelf: 'center', height: 151, width: 198, marginTop: 2 },
-  label: { fontWeight: '800', color: '#463624', marginBottom: 5 },
+  preview: { alignSelf: 'center', height: 160, width: 160, marginTop: 10 },
+  label: { fontFamily: 'NunitoExtraBold', color: '#463624', marginBottom: 5 },
   nameRow: { flexDirection: 'row', gap: 8, marginBottom: 7 },
   input: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: '#d3c5ae', borderRadius: 8, paddingHorizontal: 10, color: '#2f2a20' },
-  save: { backgroundColor: '#2f633b', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 8 },
-  saveText: { color: '#fffaf0', fontWeight: '800' },
+  save: { backgroundColor: '#ea5b0c', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 8 },
+  saveText: { color: '#fffaf0', fontFamily: 'NunitoExtraBold' },
   offerRow: { flexDirection: 'row', gap: 7, alignItems: 'center' },
   bagOffer: { flex: 1 },
-  bagText: { flex: 1, gap: 3 },
   watch: { minHeight: 46, alignItems: 'center', justifyContent: 'center', flexDirection: 'row',
     gap: 5, borderRadius: 8, paddingHorizontal: 9, backgroundColor: '#dfebdc' },
-  watchText: { fontSize: 12, fontWeight: '800', color: '#28553a' },
+  watchText: { fontSize: 12, fontFamily: 'NunitoExtraBold', color: '#28553a' },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   option: { gap: 4, alignItems: 'center', minWidth: 76, padding: 7,
     borderRadius: 9, borderWidth: 1, borderColor: '#dccfb9' },
-  optionName: { color: '#392c20', fontWeight: '800', fontSize: 12 },
+  optionName: { color: '#392c20', fontFamily: 'NunitoExtraBold', fontSize: 12 },
   dim: { opacity: 0.45 },
   styleRow: { flexDirection: 'row', alignItems: 'center', padding: 11, gap: 9,
     borderRadius: 9, minHeight: 46, borderWidth: 1, borderColor: '#dccfb9' },
   active: { backgroundColor: '#e8f0df', borderColor: '#a8bc9c' },
   unavailable: { backgroundColor: '#f4eddf' },
   swatch: { width: 20, height: 20, borderRadius: 5 },
-  styleName: { flex: 1, color: '#392c20', fontWeight: '800' },
-  styleStatus: { color: '#554333', fontWeight: '600', fontSize: 12 },
+  styleName: { flex: 1, color: '#392c20', fontFamily: 'NunitoExtraBold' },
+  styleStatus: { color: '#554333', fontFamily: 'NunitoExtraBold', fontSize: 12 },
 });

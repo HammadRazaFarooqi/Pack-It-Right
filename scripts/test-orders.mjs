@@ -3,95 +3,108 @@ import { registerHooks } from 'node:module';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('./')) {
+    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('.')) {
       return nextResolve(`${specifier}.ts`, context);
     }
     return nextResolve(specifier, context);
   },
 });
 
-const { CAMPAIGN_ORDERS } = await import('../src/domain/levels.ts');
-const { getCampaignOrder, getCampaignOrderNumber } =
-  await import('../src/domain/generatedOrders.ts');
-const { validateOrder, isMasteryAchieved } = await import('../src/domain/validator.ts');
+const { LEVELS, PER_SHOP } = await import('../src/domain/levels.ts');
+const { ANSWERS } = await import('../src/domain/answers.ts');
+const { ITEMS } = await import('../src/domain/items.ts');
+const { check, landing, hintFor, isFree } = await import('../src/domain/rules.ts');
+const { getOrder } = await import('../src/domain/endless.ts');
 
-function prove(order, solution) {
-  const bags = solution.bagSpecIds.map((specId, index) => ({
-    bagInstanceId: String(index), specId, items: [],
-  }));
-  assert(bags.length <= order.maxBagsAllowed);
-  assert(bags.every((bag) => order.allowedBagSpecIds.includes(bag.specId)));
-  assert.equal(solution.placements.length, order.items.length);
-  const remaining = [...order.items];
-  for (const { bagIndex, ...placement } of solution.placements) {
-    const index = remaining.findIndex((item) => item.specId === placement.specId);
-    assert(index >= 0, `${order.id}: missing grocery ${placement.specId}`);
-    const [item] = remaining.splice(index, 1);
-    bags[bagIndex].items.push({ ...placement, instanceId: item.instanceId });
+// Every order: the stored answer drops legally, finishes safely, and hints alone finish the order.
+function prove({ number, level, answer }) {
+  const placed = [];
+  assert.equal(answer.length, level.items.length, `order ${number}: answer length`);
+  for (const [i, bag, col, row, rot] of answer) {
+    assert.equal(landing(level, placed, i, bag, col, !!rot), row, `order ${number}: ${level.items[i]} lands elsewhere`);
+    placed.push({ i, bag, col, row, rot: !!rot });
   }
-  const result = validateOrder(order, {
-    orderId: order.id, activeBagId: bags[0].bagInstanceId, counterItemIds: [], bags,
-  });
-  assert(result.isSafe, `${order.id}: ${result.issues.map((issue) => issue.message).join('; ')}`);
-  return isMasteryAchieved(order, result);
+  assert(check(level, placed).ok, `order ${number}: answer is not safe`);
+  if (level.moves) assert(level.moves >= level.items.length, `order ${number}: too few moves`);
+  const hinted = [];
+  while (hinted.length < level.items.length) {
+    const hint = hintFor(level, answer, hinted);
+    assert(hint && hint.i >= 0, `order ${number}: no hint`);
+    hinted.push(hint);
+  }
+  assert(check(level, hinted).ok, `order ${number}: hints do not finish it`);
 }
 
-for (const order of CAMPAIGN_ORDERS) {
-  assert(order.solutions.map((solution) => prove(order, solution)).some(Boolean), order.id);
+assert.equal(LEVELS.length, PER_SHOP * 3);
+assert.equal(ANSWERS.length, LEVELS.length);
+for (let shop = 0; shop < 3; shop++) {
+  const people = LEVELS.slice(shop * PER_SHOP, (shop + 1) * PER_SHOP).map((level) => level.who);
+  assert.equal(new Set(people).size, PER_SHOP, `shop ${shop}: a customer comes twice`);
 }
-
+assert.equal(new Set(LEVELS.map((level) => level.story)).size, LEVELS.length, 'two orders share a story');
+for (let number = 1; number <= LEVELS.length; number++) prove(getOrder(number));
 const signatures = new Set();
-for (let number = 13; number <= 6012; number++) {
-  const order = getCampaignOrder(number);
-  assert.equal(getCampaignOrderNumber(order.id), number);
-  assert(order.items.length >= 3, order.id);
-  assert.equal(new Set(order.items.map((item) => item.instanceId)).size, order.items.length);
-  assert(prove(order, order.solutions[0]), order.id);
-  const signature = JSON.stringify([
-    order.allowedBagSpecIds, order.items.map((item) => item.specId).sort(),
-  ]);
-  if (number <= 112) signatures.add(signature);
-  if (number === 1000) assert.deepEqual(order, getCampaignOrder(number));
+for (let number = LEVELS.length + 1; number <= 1045; number++) {
+  const order = getOrder(number);
+  prove(order);
+  if (number <= 145) signatures.add([...order.level.items].sort().join());
 }
-assert(signatures.size >= 75);
-for (const id of ['generated_v1_12', 'generated_v1_01', 'generated_v1_9007199254740992', 'unknown']) {
-  assert.equal(getCampaignOrderNumber(id), null);
-}
-const { scanNext, scannedItems, getReceipt, checkoutCoinDelta } = await import('../src/domain/checkout.ts');
-const first = getCampaignOrder(1);
-const firstId = first.items[0].instanceId;
-const secondId = first.items[1].instanceId;
-const emptyBag = { bagInstanceId: 'bag_1', specId: first.initialBagSpecId, items: [] };
-const initial = {
-  orderId: first.id, scannedItemIds: [], activeBagId: 'bag_1',
-  counterItemIds: first.items.map((item) => item.instanceId), bags: [emptyBag],
-};
-assert.equal(scanNext(first, initial, secondId), initial);
-const scanned = scanNext(first, initial, firstId);
-assert.equal(scanNext(first, scanned, firstId), scanned);
-assert.equal(getReceipt(first, scanned).subtotal, 349);
-assert.equal(getReceipt(first, scanned).ready, false);
-const allScanned = first.items.slice(1).reduce((state, item) => scanNext(first, state, item.instanceId), scanned);
-assert.equal(getReceipt(first, allScanned).ready, true);
-assert.equal(getReceipt(first, allScanned).fees, 0);
-const packedMilk = { ...first.items[0], col: 0, row: 0, orientation: 'upright' };
-const bagWithMilk = { ...emptyBag, items: [packedMilk] };
-const bagWithEggs = { ...emptyBag, bagInstanceId: 'bag_2', items: [first.items[2]] };
-const withExtra = getReceipt(first, { ...allScanned, bags: [bagWithMilk, bagWithEggs] });
-assert.equal(withExtra.fees, 50);
-assert.equal(withExtra.target, 25);
-assert.equal(withExtra.total, 1506);
-assert.equal(withExtra.reward, 5);
-assert.equal(getReceipt(first, { ...allScanned, bags: [bagWithMilk, emptyBag] }).reward, 15);
-assert.deepEqual(scannedItems({ ...initial, scannedItemIds: undefined, bags: [bagWithMilk] }), [firstId]);
-assert.equal(checkoutCoinDelta(15, 0, false), 15);
-assert.equal(checkoutCoinDelta(15, 15, false), 0);
-assert.equal(checkoutCoinDelta(15, 5, false), 10);
-assert.equal(checkoutCoinDelta(5, 15, false), 0);
-assert.equal(checkoutCoinDelta(15, 0, true), 0);
-const { applyBagExtra, applyBagText, applyCustomBagColor, normalizeBagColor, canClaimDailyBonus, cleanPrintText, interstitialDue } =
+assert(signatures.size >= 80, `only ${signatures.size} different orders in 100`);
+assert.deepEqual(getOrder(500), getOrder(500));
+
+// Each rule breaks when it should.
+const level = (items, extra = {}) => ({ cols: 2, rows: 3, items, ...extra });
+const at = (i, col, row, bag = 0) => ({ i, bag, col, row, rot: false });
+assert.deepEqual(check(level(['eggs', 'apples']), [at(0, 0, 0), at(1, 0, 1)]).crushed, [0]);
+assert(check(level(['apples', 'eggs']), [at(0, 0, 0), at(1, 0, 1)]).ok);
+assert.deepEqual(check(level(['soap', 'juice']), [at(0, 0, 0), at(1, 1, 0)]).soapy, [1]);
+assert.deepEqual(check(level(['tub', 'can']), [at(0, 0, 0), at(1, 1, 0)]).warm, [0]);
+assert.deepEqual(check(level(['tub', 'coffee']), [at(0, 0, 0), at(1, 1, 0)]).hot, [0]);
+assert(check(level(['tub', 'ice']), [at(0, 0, 0), at(1, 1, 0)]).ok);
+assert.deepEqual(check(level(['dino', 'ball']), [at(0, 0, 0), at(1, 0, 1)]).stuck, [0]);
+assert.deepEqual(check(level(['dino'], { rows: 1 }), [at(0, 0, 0)]).stuck, [0], 'an egg on the top row has no room');
+assert.deepEqual(check(level(['melon', 'can'], { limit: 6 }), [at(0, 0, 0), at(1, 0, 1)]).heavy, [0]);
+assert(check(level(['melon', 'can', 'balloon'], { limit: 6 }), [at(0, 0, 0), at(1, 0, 1), at(2, 1, 1)]).ok);
+assert.equal(check(level(['juice', 'chips'], { wish: { top: 'juice' } }), [at(0, 0, 0), at(1, 0, 1)]).wish, false);
+assert.equal(check(level(['can', 'juice'], { wish: { beside: ['can', 'juice'] } }), [at(0, 0, 0), at(1, 1, 0)]).wish, true);
+assert.equal(isFree(level(['can', 'chips']), [at(0, 0, 0), at(1, 0, 1)], at(0, 0, 0)), false);
+assert(Object.values(ITEMS).every((item) => item.w * item.h <= 2));
+
+const { DEFAULT_PROGRESS, applyWin, parseProgress, repairSave } = await import('../src/domain/progress.ts');
+const { applyBagExtra, applyBagText, applyCustomBagColor, applyUnlockTheme, normalizeBagColor, canClaimDailyBonus, cleanPrintText, interstitialDue } =
   await import('../src/domain/customization.ts');
-const wallet = { coins: 20, ownedExtras: [], bagDecoration: { text: '' } };
+
+// Stars, coins and the interstitial counter.
+const once = applyWin(DEFAULT_PROGRESS, 1, 1);
+assert.equal(once.gain, 30);
+assert.equal(once.progress.coins, 30);
+assert.equal(once.progress.completedCheckouts, 1);
+const better = applyWin(once.progress, 1, 0);
+assert.equal(better.gain, 15);
+assert.equal(better.progress.completedCheckouts, 1, 'a replay must not count towards ads');
+assert.equal(applyWin(better.progress, 1, 5).gain, 0);
+assert.equal(applyWin(better.progress, 1, 5).progress.stars[0], 3);
+// A 1.0.0 save keeps its coins, name, styles and settings, and starts the new orders at 1.
+const old = parseProgress(JSON.stringify({ coins: 77, storeName: 'Raza Mart', unlockedOrderNumber: 30, unlockedThemes: ['classic_kraft', 'market_olive'],
+  activeTheme: 'market_olive', settings: { musicEnabled: true, gridAssistDefault: true }, orderRecords: { order_1: { safeCleared: true } } }));
+assert.equal(old.coins, 77);
+assert.equal(old.storeName, 'Raza Mart');
+assert.equal(old.activeTheme, 'market_olive');
+assert.equal(old.settings.musicEnabled, true);
+assert.deepEqual(old.stars, []);
+assert.deepEqual(parseProgress('{broken'), DEFAULT_PROGRESS);
+assert.deepEqual(parseProgress(null), DEFAULT_PROGRESS);
+// A half-packed order comes back; one that does not fit the order any more is dropped.
+const good = { number: 1, items: LEVELS[0].items, placed: [at(1, 0, 0)], rot: {}, used: 1, fails: 0, hints: 2 };
+assert.deepEqual(repairSave(JSON.stringify(good)), good);
+assert.equal(repairSave(JSON.stringify({ ...good, placed: [at(1, 0, 1)] })), null);
+assert.equal(repairSave(JSON.stringify({ ...good, items: ['milk'] })), null);
+assert.equal(repairSave(JSON.stringify({ orderId: 'order_1', bags: [] })), null);
+assert.equal(repairSave('nonsense'), null);
+
+const wallet = { coins: 20, ownedExtras: [], bagDecoration: { text: '' }, unlockedThemes: ['classic_kraft'], activeTheme: 'classic_kraft' };
+assert.equal(applyUnlockTheme(wallet, 'bakery_stripe'), wallet);
+assert.equal(applyUnlockTheme(wallet, 'bakery_stripe', true).activeTheme, 'bakery_stripe');
 const colored = applyBagExtra(wallet, 'rose');
 assert.equal(colored.coins, 8);
 assert.equal(colored.bagDecoration.color, 'rose');
@@ -111,14 +124,6 @@ assert.equal(canClaimDailyBonus('2026-12-01', '2026-12-01'), false);
 assert.equal(canClaimDailyBonus('2026-12-01', '2026-11-30'), false);
 assert.equal(canClaimDailyBonus('2026-12-01', '2026-12-02'), true);
 assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].filter(interstitialDue), [3, 6]);
-const legacy = getCampaignOrder(36, 'generated_v1_36');
-const larger = getCampaignOrder(36);
-assert.equal(legacy.id, 'generated_v1_36');
-assert.equal(larger.id, 'generated_v2_36');
-assert.equal(larger.items.length, legacy.items.length + 9);
-assert(prove(legacy, legacy.solutions[0]));
-assert.equal(getCampaignOrderNumber(legacy.id), 36);
-assert.equal(getCampaignOrderNumber(larger.id), 36);
 assert.equal(applyCustomBagColor(wallet, '#nothex'), wallet);
 assert.equal(normalizeBagColor(' 2cffee '), '#2CFFEE');
 const custom = applyCustomBagColor(wallet, '2cffee');
@@ -126,25 +131,4 @@ assert.equal(custom.coins, 8);
 assert.equal(custom.bagDecoration.customColor, '#2CFFEE');
 assert.equal(applyCustomBagColor(custom, '#2CFFEE'), custom);
 assert.equal(applyCustomBagColor(custom, '#000000'), custom);
-const { repairOrderItems, snapAxis } = await import('../src/domain/packingState.ts');
-const finalTutorial = getCampaignOrder(12);
-const gelato = finalTutorial.items.find((item) => item.instanceId === 'o12_gelato');
-assert(gelato);
-const cold = { ...gelato, col: 0, row: 0, orientation: 'upright' };
-const corrupt = { orderId: finalTutorial.id, activeBagId: 'cooler',
-  scannedItemIds: [gelato.instanceId, gelato.instanceId],
-  counterItemIds: [gelato.instanceId, gelato.instanceId],
-  bags: [{ bagInstanceId: 'cooler', specId: 'insulated_bag', items: [cold, cold] }],
-};
-const recovered = repairOrderItems(finalTutorial, corrupt);
-assert.equal(recovered.bags[0].items.length, 1);
-assert.equal(recovered.counterItemIds.length, finalTutorial.items.length - 1);
-assert(!recovered.counterItemIds.includes(gelato.instanceId));
-assert.deepEqual(recovered.scannedItemIds, [gelato.instanceId]);
-assert.equal(repairOrderItems(finalTutorial, recovered), recovered);
-const duplicateOnTray = repairOrderItems(finalTutorial, { ...corrupt, bags: [{ ...corrupt.bags[0], items: [] }] });
-assert.equal(duplicateOnTray.counterItemIds.filter((id) => id === gelato.instanceId).length, 1);
-assert.equal(snapAxis(95, 100, 50, 4, 2), 0);
-assert.equal(snapAxis(195, 100, 50, 4, 2), 1);
-assert.equal(snapAxis(307, 100, 50, 4, 2), 2);
-console.log('Validated 6,000 generated orders, 12 authored orders, and checkout scanning, billing, rewards, cosmetic purchases, and ad cadence.');
+console.log(`Validated ${LEVELS.length} shop orders, 1,000 endless orders, every packing rule, saves, rewards, bag styles, and ad cadence.`);

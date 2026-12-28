@@ -1,472 +1,131 @@
-import type { OrderSpec } from './types';
+import type { ItemId } from './items';
 
-export const CAMPAIGN_ORDERS: OrderSpec[] = [
-  // ORDER 1 — First Bag (Vertical Slice #1)
-  {
-    id: 'order_01',
-    number: 1,
-    title: 'First Bag',
-    subtitle: 'Pack sturdy items on the bottom and fragile items on top.',
-    masteryLabel: 'Finish safely with 1 bag',
-    ruleIntro: 'Eggs and Bread cannot carry weight on top.',
-    allowedBagSpecIds: ['kraft_generous'],
-    initialBagSpecId: 'kraft_generous',
-    maxBagsAllowed: 2,
-    scoringMode: 'bags',
-    targetValue: 1,
-    items: [
-      { instanceId: 'o1_milk', specId: 'milk_carton' },
-      { instanceId: 'o1_apples', specId: 'apples_bag' },
-      { instanceId: 'o1_eggs', specId: 'egg_carton' },
-      { instanceId: 'o1_bread', specId: 'bread_loaf' },
-    ],
-    tutorialSteps: [
-      'Drag Whole Milk into the bottom-left of the paper bag.',
-      'Place Crisp Apples next to the milk on the bag floor.',
-      'Rest Farm Eggs safely on top of Crisp Apples, and place Bread on the open floor.',
-    ],
-    solutions: [
-      {
-        name: 'Single Checkout Bag',
-        bagSpecIds: ['kraft_generous'],
-        placements: [
-          { specId: 'milk_carton', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'apples_bag', bagIndex: 0, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 0, col: 1, row: 1, orientation: 'upright' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 3, row: 0, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
+export type Who = 'granny' | 'farmer' | 'kid' | 'chef' | 'runner' | 'gym' | 'picky' | 'dad' | 'clown' | 'astro'
+  | 'teacher' | 'pirate' | 'queen' | 'wizard' | 'penguin';
 
-  // ORDER 2 — One Bag Challenge (Vertical Slice #2)
-  {
-    id: 'order_02',
-    number: 2,
-    title: 'One Bag Challenge',
-    subtitle: 'Rotate boxes and support wide crates cleanly.',
-    masteryLabel: 'Can you fit it all in 1 bag?',
-    ruleIntro: 'Sealed boxes can rotate! Wide items need support on both sides.',
-    allowedBagSpecIds: ['kraft_standard'],
-    initialBagSpecId: 'kraft_standard',
-    maxBagsAllowed: 2,
-    scoringMode: 'bags',
-    targetValue: 1,
-    items: [
-      { instanceId: 'o2_melon', specId: 'watermelon_box' },
-      { instanceId: 'o2_cereal', specId: 'cereal_box' },
-      { instanceId: 'o2_milk', specId: 'milk_carton' },
-      { instanceId: 'o2_eggs', specId: 'egg_carton' },
-      { instanceId: 'o2_soup', specId: 'soup_can' },
-    ],
-    solutions: [
-      {
-        name: 'Layout A: Eggs above rotated Cereal',
-        bagSpecIds: ['kraft_standard'],
-        placements: [
-          { specId: 'watermelon_box', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 0, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'cereal_box', bagIndex: 0, col: 0, row: 1, orientation: 'rotated' },
-          { specId: 'soup_can', bagIndex: 0, col: 2, row: 1, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 0, col: 0, row: 2, orientation: 'upright' },
-        ],
-      },
-      {
-        name: 'Layout B: Eggs bridging Cereal & Milk',
-        bagSpecIds: ['kraft_standard'],
-        placements: [
-          { specId: 'watermelon_box', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 0, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'soup_can', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'cereal_box', bagIndex: 0, col: 1, row: 1, orientation: 'rotated' },
-          { specId: 'egg_carton', bagIndex: 0, col: 2, row: 2, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
+export type Wish = { top: ItemId; beside?: undefined } | { beside: [ItemId, ItemId]; top?: undefined };
 
-  // ORDER 3 — Small or Large? (Vertical Slice #3)
-  {
-    id: 'order_03',
-    number: 3,
-    title: 'Small or Large?',
-    subtitle: 'Pack 2 Small bags (4 pts) to beat 1 Large bag (5 pts).',
-    masteryLabel: 'Target: 4 bag points or less',
-    ruleIntro: 'Tap + Add Bag for a 2nd Small bag (4 pts total), or use 1 Large bag (5 pts).',
-    allowedBagSpecIds: ['kraft_small', 'kraft_large_premium'],
-    initialBagSpecId: 'kraft_small',
-    maxBagsAllowed: 3,
-    scoringMode: 'points',
-    targetValue: 4,
-    items: [
-      { instanceId: 'o3_milk', specId: 'milk_carton' },
-      { instanceId: 'o3_juice', specId: 'juice_bottle' },
-      { instanceId: 'o3_pasta', specId: 'pasta_box' },
-      { instanceId: 'o3_cereal', specId: 'cereal_box' },
-      { instanceId: 'o3_eggs', specId: 'egg_carton' },
-      { instanceId: 'o3_bread', specId: 'bread_loaf' },
-    ],
-    solutions: [
-      {
-        name: 'Twin Small Bags (4 pts)',
-        bagSpecIds: ['kraft_small', 'kraft_small'],
-        placements: [
-          { specId: 'milk_carton', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'pasta_box', bagIndex: 0, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 0, col: 1, row: 1, orientation: 'upright' },
-          { specId: 'juice_bottle', bagIndex: 1, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'cereal_box', bagIndex: 1, col: 1, row: 0, orientation: 'rotated' },
-          { specId: 'bread_loaf', bagIndex: 1, col: 1, row: 1, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
+export interface Level {
+  who: Who;
+  name: string;
+  story: string;
+  say: string;
+  thanks: string;
+  oops: string;
+  cols: number;
+  rows: number;
+  items: ItemId[];
+  bags?: 1 | 2;
+  /** Most weight one bag can carry. */
+  limit?: number;
+  moves?: number;
+  wish?: Wish;
+}
 
-  // ORDER 4 — Fragile Tower
-  {
-    id: 'order_04',
-    number: 4,
-    title: 'Fragile Tower',
-    subtitle: 'Split heavy stacks across two supports so nothing crushes.',
-    masteryLabel: 'Finish safely with 1 bag',
-    ruleIntro: 'Stacking multiple items adds their combined weight downward!',
-    allowedBagSpecIds: ['kraft_standard'],
-    initialBagSpecId: 'kraft_standard',
-    maxBagsAllowed: 2,
-    scoringMode: 'bags',
-    targetValue: 1,
-    items: [
-      { instanceId: 'o4_oil', specId: 'olive_oil' },
-      { instanceId: 'o4_soup', specId: 'soup_can' },
-      { instanceId: 'o4_pasta', specId: 'pasta_box' },
-      { instanceId: 'o4_apples', specId: 'apples_bag' },
-      { instanceId: 'o4_crackers', specId: 'cracker_box' },
-      { instanceId: 'o4_yogurt', specId: 'yogurt_pack' },
-      { instanceId: 'o4_bread', specId: 'bread_loaf' },
-    ],
-    solutions: [
-      {
-        name: 'Shared-Load Tower',
-        bagSpecIds: ['kraft_standard'],
-        placements: [
-          { specId: 'olive_oil', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'soup_can', bagIndex: 0, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'pasta_box', bagIndex: 0, col: 2, row: 0, orientation: 'upright' },
-          { specId: 'apples_bag', bagIndex: 0, col: 1, row: 1, orientation: 'upright' },
-          { specId: 'cracker_box', bagIndex: 0, col: 3, row: 1, orientation: 'rotated' },
-          { specId: 'yogurt_pack', bagIndex: 0, col: 1, row: 2, orientation: 'upright' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 1, row: 3, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
+/** Three shops of fifteen orders. After them, endless.ts makes new orders. */
+export const PER_SHOP = 15;
 
-  // ORDER 5 — Twin Totes
-  {
-    id: 'order_05',
-    number: 5,
-    title: 'Twin Totes',
-    subtitle: 'Balance weight limits across two compact paper bags.',
-    masteryLabel: 'Target: 4 bag points or less',
-    allowedBagSpecIds: ['kraft_small', 'kraft_large_premium'],
-    initialBagSpecId: 'kraft_small',
-    maxBagsAllowed: 3,
-    scoringMode: 'points',
-    targetValue: 4,
-    items: [
-      { instanceId: 'o5_melon', specId: 'watermelon_box' },
-      { instanceId: 'o5_milk', specId: 'milk_carton' },
-      { instanceId: 'o5_pasta', specId: 'pasta_box' },
-      { instanceId: 'o5_yogurt', specId: 'yogurt_pack' },
-      { instanceId: 'o5_eggs', specId: 'egg_carton' },
-      { instanceId: 'o5_crackers', specId: 'cracker_box' },
-    ],
-    solutions: [
-      {
-        name: 'Balanced Small Pair (4 pts)',
-        bagSpecIds: ['kraft_small', 'kraft_small'],
-        placements: [
-          { specId: 'watermelon_box', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'yogurt_pack', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 0, col: 0, row: 2, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 1, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'pasta_box', bagIndex: 1, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'cracker_box', bagIndex: 1, col: 1, row: 1, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 6 — Heavy Produce
-  {
-    id: 'order_06',
-    number: 6,
-    title: 'Heavy Produce',
-    subtitle: 'Fit a full 16 lb harvest cleanly in one large bag.',
-    masteryLabel: 'Target: 3 bag points',
-    allowedBagSpecIds: ['kraft_large', 'kraft_small'],
-    initialBagSpecId: 'kraft_large',
-    maxBagsAllowed: 3,
-    scoringMode: 'points',
-    targetValue: 3,
-    items: [
-      { instanceId: 'o6_melon', specId: 'watermelon_box' },
-      { instanceId: 'o6_milk', specId: 'milk_carton' },
-      { instanceId: 'o6_oil', specId: 'olive_oil' },
-      { instanceId: 'o6_apples', specId: 'apples_bag' },
-      { instanceId: 'o6_bread', specId: 'bread_loaf' },
-    ],
-    solutions: [
-      {
-        name: 'Single Large Bag (3 pts)',
-        bagSpecIds: ['kraft_large'],
-        placements: [
-          { specId: 'watermelon_box', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 0, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'olive_oil', bagIndex: 0, col: 4, row: 0, orientation: 'upright' },
-          { specId: 'apples_bag', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 0, row: 2, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 7 — Double Deck
-  {
-    id: 'order_07',
-    number: 7,
-    title: 'Double Deck',
-    subtitle: 'Build a four-tier pantry stack without exceeding carry limits.',
-    masteryLabel: 'Finish safely with 1 bag',
-    allowedBagSpecIds: ['kraft_standard'],
-    initialBagSpecId: 'kraft_standard',
-    maxBagsAllowed: 2,
-    scoringMode: 'bags',
-    targetValue: 1,
-    items: [
-      { instanceId: 'o7_juice', specId: 'juice_bottle' },
-      { instanceId: 'o7_pasta', specId: 'pasta_box' },
-      { instanceId: 'o7_cereal', specId: 'cereal_box' },
-      { instanceId: 'o7_soup1', specId: 'soup_can' },
-      { instanceId: 'o7_soup2', specId: 'soup_can' },
-      { instanceId: 'o7_yogurt', specId: 'yogurt_pack' },
-      { instanceId: 'o7_eggs', specId: 'egg_carton' },
-    ],
-    solutions: [
-      {
-        name: 'Four-Tier Stack',
-        bagSpecIds: ['kraft_standard'],
-        placements: [
-          { specId: 'juice_bottle', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'pasta_box', bagIndex: 0, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'soup_can', bagIndex: 0, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'cereal_box', bagIndex: 0, col: 1, row: 1, orientation: 'rotated' },
-          { specId: 'soup_can', bagIndex: 0, col: 3, row: 1, orientation: 'upright' },
-          { specId: 'yogurt_pack', bagIndex: 0, col: 1, row: 2, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 0, col: 1, row: 3, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 8 — Pantry Haul
-  {
-    id: 'order_08',
-    number: 8,
-    title: 'Pantry Haul',
-    subtitle: 'Every square inch counts in this tightly packed large bag.',
-    masteryLabel: 'Target: 4 bag points',
-    allowedBagSpecIds: ['kraft_large_four', 'kraft_small'],
-    initialBagSpecId: 'kraft_large_four',
-    maxBagsAllowed: 3,
-    scoringMode: 'points',
-    targetValue: 4,
-    items: [
-      { instanceId: 'o8_melon', specId: 'watermelon_box' },
-      { instanceId: 'o8_juice', specId: 'juice_bottle' },
-      { instanceId: 'o8_oil', specId: 'olive_oil' },
-      { instanceId: 'o8_cereal', specId: 'cereal_box' },
-      { instanceId: 'o8_crackers', specId: 'cracker_box' },
-      { instanceId: 'o8_bread', specId: 'bread_loaf' },
-      { instanceId: 'o8_eggs', specId: 'egg_carton' },
-    ],
-    solutions: [
-      {
-        name: 'Compact Large Pack (4 pts)',
-        bagSpecIds: ['kraft_large_four'],
-        placements: [
-          { specId: 'watermelon_box', bagIndex: 0, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'juice_bottle', bagIndex: 0, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'olive_oil', bagIndex: 0, col: 4, row: 0, orientation: 'upright' },
-          { specId: 'cereal_box', bagIndex: 0, col: 0, row: 1, orientation: 'rotated' },
-          { specId: 'cracker_box', bagIndex: 0, col: 2, row: 1, orientation: 'rotated' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 0, row: 2, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 0, col: 3, row: 2, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 9 — Keep It Chilled (Introduces Insulated Cooler Bag!)
-  {
-    id: 'order_09',
-    number: 9,
-    title: 'Keep It Chilled',
-    subtitle: 'Frozen groceries must go inside an Insulated Cooler Bag.',
-    masteryLabel: 'Target: 3 bag points',
-    ruleIntro: 'Frozen items (snowflake icon) require an Insulated Bag!',
-    allowedBagSpecIds: ['kraft_standard', 'insulated_bag'],
-    initialBagSpecId: 'insulated_bag',
-    maxBagsAllowed: 3,
-    scoringMode: 'points',
-    targetValue: 3,
-    items: [
-      { instanceId: 'o9_gelato', specId: 'ice_cream' },
-      { instanceId: 'o9_peas', specId: 'frozen_peas' },
-      { instanceId: 'o9_milk', specId: 'milk_carton' },
-      { instanceId: 'o9_apples', specId: 'apples_bag' },
-      { instanceId: 'o9_eggs', specId: 'egg_carton' },
-      { instanceId: 'o9_bread', specId: 'bread_loaf' },
-    ],
-    solutions: [
-      {
-        name: 'Cooler + Standard (3 pts)',
-        bagSpecIds: ['insulated_bag', 'kraft_standard'],
-        placements: [
-          { specId: 'frozen_peas', bagIndex: 0, col: 0, row: 0, orientation: 'rotated' },
-          { specId: 'ice_cream', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 2, row: 0, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 1, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'apples_bag', bagIndex: 1, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 1, col: 1, row: 1, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 10 — Freezer Burn
-  {
-    id: 'order_10',
-    number: 10,
-    title: 'Freezer Burn',
-    subtitle: 'Tuck dry boxes alongside frozen items to save a bag.',
-    masteryLabel: 'Target: 4 bag points',
-    allowedBagSpecIds: ['kraft_small', 'insulated_bag'],
-    initialBagSpecId: 'insulated_bag',
-    maxBagsAllowed: 3,
-    scoringMode: 'points',
-    targetValue: 4,
-    items: [
-      { instanceId: 'o10_gelato', specId: 'ice_cream' },
-      { instanceId: 'o10_peas', specId: 'frozen_peas' },
-      { instanceId: 'o10_milk', specId: 'milk_carton' },
-      { instanceId: 'o10_pasta', specId: 'pasta_box' },
-      { instanceId: 'o10_yogurt', specId: 'yogurt_pack' },
-      { instanceId: 'o10_eggs', specId: 'egg_carton' },
-      { instanceId: 'o10_crackers', specId: 'cracker_box' },
-    ],
-    solutions: [
-      {
-        name: 'Cooler + Small (4 pts)',
-        bagSpecIds: ['insulated_bag', 'kraft_small'],
-        placements: [
-          { specId: 'frozen_peas', bagIndex: 0, col: 0, row: 0, orientation: 'rotated' },
-          { specId: 'ice_cream', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'pasta_box', bagIndex: 0, col: 2, row: 0, orientation: 'upright' },
-          { specId: 'cracker_box', bagIndex: 0, col: 2, row: 1, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 1, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'yogurt_pack', bagIndex: 1, col: 1, row: 0, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 1, col: 1, row: 1, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 11 — Sunday Brunch
-  {
-    id: 'order_11',
-    number: 11,
-    title: 'Sunday Brunch',
-    subtitle: 'Combine chilled produce and heavy brunch bottles.',
-    masteryLabel: 'Target: 6 bag points',
-    allowedBagSpecIds: ['kraft_small', 'kraft_large_four', 'insulated_bag'],
-    initialBagSpecId: 'kraft_large_four',
-    maxBagsAllowed: 4,
-    scoringMode: 'points',
-    targetValue: 6,
-    items: [
-      { instanceId: 'o11_melon', specId: 'watermelon_box' },
-      { instanceId: 'o11_oil', specId: 'olive_oil' },
-      { instanceId: 'o11_juice', specId: 'juice_bottle' },
-      { instanceId: 'o11_cereal', specId: 'cereal_box' },
-      { instanceId: 'o11_apples', specId: 'apples_bag' },
-      { instanceId: 'o11_eggs', specId: 'egg_carton' },
-      { instanceId: 'o11_bread', specId: 'bread_loaf' },
-      { instanceId: 'o11_gelato', specId: 'ice_cream' },
-      { instanceId: 'o11_peas', specId: 'frozen_peas' },
-    ],
-    solutions: [
-      {
-        name: 'Cooler + Large (6 pts)',
-        bagSpecIds: ['insulated_bag', 'kraft_large_four'],
-        placements: [
-          { specId: 'frozen_peas', bagIndex: 0, col: 0, row: 0, orientation: 'rotated' },
-          { specId: 'ice_cream', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'apples_bag', bagIndex: 0, col: 2, row: 0, orientation: 'upright' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 2, row: 1, orientation: 'upright' },
-          { specId: 'watermelon_box', bagIndex: 1, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'olive_oil', bagIndex: 1, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'juice_bottle', bagIndex: 1, col: 4, row: 0, orientation: 'upright' },
-          { specId: 'cereal_box', bagIndex: 1, col: 0, row: 1, orientation: 'rotated' },
-          { specId: 'egg_carton', bagIndex: 1, col: 0, row: 2, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
-
-  // ORDER 12 — Grand Checkout Mastery
-  {
-    id: 'order_12',
-    number: 12,
-    title: 'Grand Checkout Mastery',
-    subtitle: 'Eleven items, two bags, exact weight & load precision.',
-    masteryLabel: 'Target: 5 bag points',
-    allowedBagSpecIds: ['kraft_small', 'kraft_large', 'insulated_bag'],
-    initialBagSpecId: 'kraft_large',
-    maxBagsAllowed: 4,
-    scoringMode: 'points',
-    targetValue: 5,
-    items: [
-      { instanceId: 'o12_melon', specId: 'watermelon_box' },
-      { instanceId: 'o12_milk', specId: 'milk_carton' },
-      { instanceId: 'o12_oil', specId: 'olive_oil' },
-      { instanceId: 'o12_pasta', specId: 'pasta_box' },
-      { instanceId: 'o12_yogurt', specId: 'yogurt_pack' },
-      { instanceId: 'o12_soup', specId: 'soup_can' },
-      { instanceId: 'o12_crackers', specId: 'cracker_box' },
-      { instanceId: 'o12_eggs', specId: 'egg_carton' },
-      { instanceId: 'o12_bread', specId: 'bread_loaf' },
-      { instanceId: 'o12_gelato', specId: 'ice_cream' },
-      { instanceId: 'o12_peas', specId: 'frozen_peas' },
-    ],
-    solutions: [
-      {
-        name: 'Cooler + Large Mastery (5 pts)',
-        bagSpecIds: ['insulated_bag', 'kraft_large'],
-        placements: [
-          { specId: 'frozen_peas', bagIndex: 0, col: 0, row: 0, orientation: 'rotated' },
-          { specId: 'ice_cream', bagIndex: 0, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'pasta_box', bagIndex: 0, col: 2, row: 0, orientation: 'upright' },
-          { specId: 'yogurt_pack', bagIndex: 0, col: 2, row: 1, orientation: 'upright' },
-          { specId: 'bread_loaf', bagIndex: 0, col: 2, row: 2, orientation: 'upright' },
-          { specId: 'watermelon_box', bagIndex: 1, col: 0, row: 0, orientation: 'upright' },
-          { specId: 'milk_carton', bagIndex: 1, col: 3, row: 0, orientation: 'upright' },
-          { specId: 'olive_oil', bagIndex: 1, col: 4, row: 0, orientation: 'upright' },
-          { specId: 'soup_can', bagIndex: 1, col: 0, row: 1, orientation: 'upright' },
-          { specId: 'cracker_box', bagIndex: 1, col: 1, row: 1, orientation: 'upright' },
-          { specId: 'egg_carton', bagIndex: 1, col: 1, row: 2, orientation: 'upright' },
-        ],
-      },
-    ],
-  },
+// One customer per order. story: before packing. say: while packing. thanks / oops: after the lift.
+// wish: { top: id } nothing above it, or { beside: [id, id] } the two must touch.
+export const LEVELS: Level[] = [
+  { who: 'granny', name: 'Granny Rose', story: 'My grandson turns six today! I am baking his cake, so please be gentle with the eggs.', say: 'Mind my eggs, dear!', thanks: 'Not one crack! Cake time!', oops: 'Oh dear, my cake!',
+    cols: 3, rows: 2, items: ['eggs', 'milk', 'apples'] },
+  { who: 'farmer', name: 'Farmer Bill', story: 'I grew this melon myself. It won first prize! Shame it squashes everything under it.', say: 'Careful, my melon is heavy!', thanks: 'Yeehaw! Neat as my barn!', oops: 'Well, that is a mess.',
+    cols: 4, rows: 2, items: ['bread', 'can', 'melon', 'chips', 'can'] },
+  { who: 'kid', name: 'Zoe', story: 'Mum gave me a list and I did it all by myself! Can I drink my juice on the way home?', say: 'My juice goes on top!', thanks: 'Slurp! Best shop ever!', oops: 'Aww, I am telling Mum!', wish: { top: 'juice' },
+    cols: 3, rows: 3, items: ['juice', 'eggs', 'milk', 'apples', 'can'] },
+  { who: 'chef', name: 'Chef Luca', story: 'Table nine wants cake in ten minutes! My cereal box is too tall, but you can turn it.', say: 'Tap the box to turn it!', thanks: 'Bellissimo! Table nine is saved!', oops: 'Mamma mia! My dessert!',
+    cols: 3, rows: 3, items: ['cake', 'chips', 'melon', 'milk', 'cereal'] },
+  { who: 'runner', name: 'Sam', story: 'That is my bus outside! The driver will only wait for seven moves. Quick, quick!', say: 'Hurry, my bus is here!', thanks: 'Made it! You are a legend!', oops: 'No! And there goes my bus!',
+    cols: 4, rows: 3, moves: 7, items: ['eggs', 'juice', 'melon', 'bread', 'milk', 'apples'] },
+  { who: 'gym', name: 'Big Max', story: 'I walk home with one bag in each hand. It is training! Both bags must weigh the same.', say: 'Same weight in each hand!', thanks: 'Perfect balance. Do you lift?', oops: 'Whoa! I lost my balance!',
+    cols: 2, rows: 3, bags: 2, limit: 7, items: ['juice', 'melon', 'eggs', 'milk', 'can', 'bread'] },
+  { who: 'picky', name: 'Ms. Pearl', story: 'Last week my apples tasted of soap. Never again! Put a sponge in between.', say: 'No soap on my food!', thanks: 'Hmm. Actually... wonderful!', oops: 'I want the manager!',
+    cols: 4, rows: 2, items: ['eggs', 'sponge', 'soap', 'apples', 'sponge'] },
+  { who: 'dad', name: 'Omar', story: 'Party at my house! Cake and juice stay together, so I can grab both. The soap is for later.', say: 'Keep cake and juice together!', thanks: 'You are invited to the party!', oops: 'The party is ruined!', wish: { beside: ['cake', 'juice'] },
+    cols: 4, rows: 3, items: ['cake', 'soap', 'sponge', 'melon', 'sponge', 'juice'] },
+  { who: 'clown', name: 'Bobo', story: 'The circus starts soon! My balloon pulls up, so it makes a bag lighter. No joke!', say: 'My balloon lifts the bag!', thanks: 'Ta-da! Free tickets for you!', oops: 'Honk! That was not the joke!',
+    cols: 2, rows: 3, bags: 2, limit: 6, moves: 9, items: ['balloon', 'eggs', 'melon', 'can', 'milk', 'juice', 'chips'] },
+  { who: 'astro', name: 'Captain Nova', story: 'My rocket leaves tonight and it has room for one bag. I drink my milk at take-off!', say: 'One bag, with milk on top!', thanks: '3, 2, 1... thank you, Earth!', oops: 'Houston, we have a problem!', wish: { top: 'milk' },
+    cols: 4, rows: 4, items: ['cake', 'soap', 'melon', 'sponge', 'cereal', 'milk', 'can', 'sponge'] },
+  { who: 'teacher', name: 'Miss Lily', story: 'School trip today! Thirty hungry children and one very small bus. Snacks, please!', say: 'Snacks for the whole class!', thanks: 'Gold star for you!', oops: 'Class, do not look!',
+    cols: 4, rows: 3, items: ['chips', 'melon', 'juice', 'bread', 'chips', 'can', 'milk'] },
+  { who: 'pirate', name: 'Captain Finn', story: 'Arr! Me ship sails with the tide. Ye get eight moves, then we be off!', say: 'Hurry, the tide is turning!', thanks: 'Yo ho ho! Welcome aboard!', oops: 'Arr! Swab that up!',
+    cols: 4, rows: 3, moves: 8, items: ['cake', 'can', 'melon', 'juice', 'can', 'milk'] },
+  { who: 'queen', name: 'Queen Bea', story: 'One is having a royal picnic. The cake and the apples must arrive side by side.', say: 'Cake beside the apples!', thanks: 'One is most pleased!', oops: 'One is NOT amused!',
+    wish: { beside: ['cake', 'apples'] },
+    cols: 4, rows: 3, items: ['eggs', 'melon', 'cake', 'can', 'apples', 'can'] },
+  { who: 'wizard', name: 'Mervin', story: 'I have two balloons and two melons. Watch me make them weigh almost nothing!', say: 'Balloons make bags lighter!', thanks: 'Abracadabra! It worked!', oops: 'Oops. Wrong spell!',
+    cols: 2, rows: 3, bags: 2, limit: 5, items: ['balloon', 'melon', 'eggs', 'can', 'melon', 'balloon', 'chips'] },
+  { who: 'penguin', name: 'Pip', story: 'I am opening an ice cream shop next door! Pack my party food and I will show you around.', say: 'Party food for my shop!', thanks: 'Come and see my new shop!', oops: 'Brrr! That is not cool!',
+    wish: { beside: ['cake', 'juice'] },
+    cols: 4, rows: 4, items: ['cake', 'soap', 'eggs', 'sponge', 'melon', 'juice', 'sponge', 'milk'] },
+  // ---- Ice cream shop ----
+  { who: 'penguin', name: 'Pip', story: 'Welcome to my shop! Ice cream must touch an ice pack. If it does not, it melts!', say: 'Put the ice pack next to it!', thanks: 'Cool! You are a natural!', oops: 'Oh no, it is soup now!',
+    cols: 3, rows: 2, items: ['cones', 'tub', 'ice'] },
+  { who: 'kid', name: 'Zoe', story: 'Mum said one ice cream. But I have two hands, so that means two! And a lolly.', say: 'Keep them all cold!', thanks: 'Brain freeze! Worth it!', oops: 'It dripped on my shoes!',
+    cols: 3, rows: 3, items: ['lolly', 'tub', 'chips', 'ice', 'tub'] },
+  { who: 'granny', name: 'Granny Rose', story: 'My grandson loves ice cream, and I love hot coffee. Do not let those two touch!', say: 'Coffee is hot, dear!', thanks: 'Something for both of us!', oops: 'My coffee melted it!',
+    cols: 3, rows: 3, items: ['coffee', 'tub', 'eggs', 'ice', 'tub'] },
+  { who: 'chef', name: 'Chef Luca', story: 'Tonight I serve cake with ice cream. Table four is a food critic. I am sweating!', say: 'Cold ice cream, neat cake!', thanks: 'Five stars! We did it!', oops: 'One star... we are finished!',
+    cols: 3, rows: 3, items: ['cake', 'tub', 'milk', 'ice', 'tub'] },
+  { who: 'gym', name: 'Big Max', story: 'It is my cheat day! But training never stops. Same weight in each hand, please.', say: 'Same weight in each hand!', thanks: 'Strong arms, happy tummy!', oops: 'Whoa! Dropped my dessert!',
+    cols: 2, rows: 3, bags: 2, limit: 5, items: ['tub', 'lolly', 'ice', 'ice', 'lolly', 'tub'] },
+  { who: 'runner', name: 'Sam', story: 'It is so hot outside, and the bus is early! Seven moves, before I melt too!', say: 'Quick, before it melts!', thanks: 'Coolest seat on the bus!', oops: 'Gone! The bus and the lolly!',
+    cols: 4, rows: 3, moves: 7, items: ['lolly', 'bread', 'ice', 'can', 'tub'] },
+  { who: 'teacher', name: 'Miss Lily', story: 'Everyone passed the maths test! I promised lollies. I did not count the price.', say: 'Lollies for my class!', thanks: 'Best teacher ever, they said!', oops: 'Thirty sad faces. Thirty!',
+    cols: 4, rows: 3, items: ['lolly', 'cones', 'ice', 'juice', 'ice', 'lolly'] },
+  { who: 'farmer', name: 'Farmer Bill', story: 'I made melon ice cream! Now I need a melon beside my tub to show folks what is in it.', say: 'Heavy melon, cold tub!', thanks: 'Prettier than a prize pig!', oops: 'Back to plain old melons...',
+    wish: { beside: ['melon', 'tub'] },
+    cols: 4, rows: 3, items: ['melon', 'milk', 'tub', 'ice', 'lolly', 'cones'] },
+  { who: 'picky', name: 'Ms. Pearl', story: 'Two coffees, very hot. One ice cream, very cold. If they touch, I will write a review.', say: 'Hot and cold stay apart!', thanks: 'I suppose... five stars.', oops: 'I am writing that review!',
+    cols: 4, rows: 2, items: ['coffee', 'cones', 'tub', 'coffee', 'ice', 'chips'] },
+  { who: 'dad', name: 'Omar', story: 'Party number two! My little one wants ice cream right beside the cake.', say: 'Ice cream beside the cake!', thanks: 'Loudest party ever. Thank you!', oops: 'The candles are swimming!',
+    wish: { beside: ['cake', 'tub'] },
+    cols: 4, rows: 3, items: ['cake', 'tub', 'coffee', 'lolly', 'ice', 'juice'] },
+  { who: 'pirate', name: 'Captain Finn', story: 'Me crew has never seen ice cream. They think it be treasure! Eight moves, matey!', say: 'Treasure must stay cold!', thanks: 'The crew is singing about ye!', oops: 'The treasure be a puddle!',
+    cols: 4, rows: 3, moves: 8, items: ['tub', 'melon', 'ice', 'can', 'tub', 'lolly'] },
+  { who: 'clown', name: 'Bobo', story: 'I juggle ice creams! Well, I drop ice creams. My balloon will help you today.', say: 'Balloon up, ice cream cold!', thanks: 'I only dropped one! Honk!', oops: 'Splat! My best trick yet!',
+    cols: 2, rows: 3, bags: 2, limit: 6, items: ['melon', 'tub', 'balloon', 'ice', 'tub', 'ice', 'cones'] },
+  { who: 'queen', name: 'Queen Bea', story: 'One wishes to eat the ice cream in the royal car. Keep it on top, where one can reach.', say: 'The ice cream goes on top!', thanks: 'You may bow. Splendid!', oops: 'It is on the royal carpet!',
+    wish: { top: 'tub' },
+    cols: 4, rows: 3, items: ['tub', 'coffee', 'cake', 'ice', 'lolly', 'milk'] },
+  { who: 'wizard', name: 'Mervin', story: 'I tried a snow spell. Now I own a lot of ice cream and two very hot coffees. Help!', say: 'Hot and cold do not mix!', thanks: 'Magical! Truly magical!', oops: 'Poof! It is all milkshake!',
+    cols: 4, rows: 3, items: ['coffee', 'tub', 'lolly', 'ice', 'coffee', 'cake', 'tub', 'ice'] },
+  { who: 'astro', name: 'Captain Nova', story: 'No one has ever eaten ice cream on the Moon. One bag, eleven moves, then lift-off!', say: 'First ice cream in space!', thanks: 'One small lick for me...', oops: 'Mission control, we have drips!',
+    cols: 4, rows: 4, moves: 11, items: ['cake', 'tub', 'lolly', 'melon', 'coffee', 'ice', 'tub', 'milk'] },
+  // ---- Toy shop ----
+  { who: 'wizard', name: 'Mervin', story: 'Welcome to my toy shop! These eggs are magic. Lift the bag and a dinosaur pops up, so leave space above!', say: 'Leave an empty space above it!', thanks: 'Rawr! It likes you!', oops: 'No room! Poor little dino!',
+    cols: 3, rows: 2, items: ['dino', 'gift', 'blocks'] },
+  { who: 'kid', name: 'Zoe', story: 'I saved my pocket money for one whole year. I am getting a dinosaur AND a teddy!', say: 'My dino needs room to grow!', thanks: 'I will call him Biscuit!', oops: 'He is squashed! Fix him!',
+    cols: 3, rows: 3, items: ['teddy', 'dino', 'blocks', 'ball'] },
+  { who: 'granny', name: 'Granny Rose', story: 'My grandson wants a drum. His poor parents! And two dinosaurs, one for me.', say: 'Room for both dinos, dear!', thanks: 'Mine is called Gerald!', oops: 'Gerald! Are you all right?',
+    cols: 3, rows: 3, items: ['drum', 'dino', 'teddy', 'dino'] },
+  { who: 'runner', name: 'Sam', story: 'My niece has a party at the end of the bus line. You know the rules. Six moves!', say: 'Six moves! Go, go, go!', thanks: 'Best uncle on the whole bus!', oops: 'The bus left with my hat!',
+    cols: 3, rows: 3, moves: 6, items: ['robot', 'ball', 'dino', 'gift', 'blocks'] },
+  { who: 'teacher', name: 'Miss Lily', story: 'The class pet ran away. Three dinosaurs should cheer them up. What could go wrong?', say: 'Three dinos, three spaces!', thanks: 'They ate the homework!', oops: 'Even the dinos are crying!',
+    cols: 4, rows: 3, items: ['dino', 'drum', 'dino', 'blocks', 'dino'] },
+  { who: 'gym', name: 'Big Max', story: 'I train with toy robots now. Do not laugh! Same weight in each hand.', say: 'Same weight in each hand!', thanks: 'Rawr! Even my dinos lift!', oops: 'Dino down! Dino down!',
+    cols: 2, rows: 3, bags: 2, limit: 7, items: ['robot', 'gift', 'dino', 'blocks', 'dino', 'gift'] },
+  { who: 'queen', name: 'Queen Bea', story: 'The royal teddy is afraid of the dark. Put the glowing snow globe beside him.', say: 'Globe beside the teddy!', thanks: 'Sir Fluffy sends his thanks.', oops: 'Sir Fluffy is most upset!',
+    wish: { beside: ['teddy', 'globe'] },
+    cols: 4, rows: 3, items: ['globe', 'blocks', 'dino', 'teddy', 'drum'] },
+  { who: 'farmer', name: 'Farmer Bill', story: 'A fox keeps scaring my hens. I reckon two dinosaurs will scare that fox!', say: 'Let those dinos stand up!', thanks: 'That fox moved to the city!', oops: 'Even the hens are laughing.',
+    cols: 4, rows: 3, items: ['robot', 'dino', 'ball', 'blocks', 'dino', 'ball'] },
+  { who: 'pirate', name: 'Captain Finn', story: 'Me parrot is lonely. A dino be a fine friend! Eight moves, says the parrot.', say: 'Eight moves! Squawk!', thanks: 'The parrot approves! Squawk!', oops: 'The parrot said a bad word!',
+    cols: 4, rows: 3, moves: 8, items: ['globe', 'drum', 'dino', 'robot', 'gift', 'teddy'] },
+  { who: 'picky', name: 'Ms. Pearl', story: 'A gift for my sister. The robot must stand beside the teddy. They are in love.', say: 'Robot beside the teddy!', thanks: 'I am not crying. You are!', oops: 'You broke up a couple!',
+    wish: { beside: ['teddy', 'robot'] },
+    cols: 4, rows: 3, items: ['teddy', 'dino', 'globe', 'robot', 'blocks'] },
+  { who: 'clown', name: 'Bobo', story: 'New circus act: dinosaurs and a drum! My balloon will carry the heavy part.', say: 'Boom! Boom! Rawr!', thanks: 'The crowd went wild!', oops: 'The dino wants more pay!',
+    cols: 2, rows: 3, bags: 2, limit: 7, items: ['drum', 'balloon', 'robot', 'dino', 'blocks', 'ball'] },
+  { who: 'chef', name: 'Chef Luca', story: 'It is my birthday! I baked my own cake. Now I buy my own presents. Do not be sad!', say: 'Nothing heavy on my cake!', thanks: 'You remembered! I am happy!', oops: 'Even my own cake...',
+    cols: 4, rows: 3, items: ['cake', 'dino', 'drum', 'teddy', 'blocks'] },
+  { who: 'dad', name: 'Omar', story: 'Party number three! The gift goes on top, so my little one sees it first.', say: 'The gift goes on top!', thanks: 'You should have seen that smile!', oops: 'Surprise... it is flat.',
+    wish: { top: 'gift' },
+    cols: 4, rows: 4, items: ['gift', 'dino', 'robot', 'drum', 'dino', 'teddy', 'blocks'] },
+  { who: 'penguin', name: 'Pip', story: 'I need toys for my ice cream shop! Remember the ice pack. My dino hates coffee too.', say: 'Cold tub, tall dino!', thanks: 'Dino is my best worker now!', oops: 'Double disaster! Brrr!',
+    cols: 4, rows: 3, items: ['tub', 'dino', 'coffee', 'blocks', 'ice', 'teddy'] },
+  { who: 'astro', name: 'Captain Nova', story: 'I am going to Mars for a year. Toys, ice cream and dinosaurs. All the important things!', say: 'Everything, in one bag!', thanks: 'You packed for Mars! Hero!', oops: 'Mars will have to wait!',
+    cols: 4, rows: 4, items: ['globe', 'dino', 'tub', 'robot', 'ice', 'blocks', 'dino', 'teddy'] }
 ];
