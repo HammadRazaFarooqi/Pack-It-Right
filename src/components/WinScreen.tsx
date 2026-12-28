@@ -3,12 +3,13 @@ import { Easing, View } from 'react-native';
 import { PER_SHOP } from '../domain/levels';
 import type { Order } from '../domain/endless';
 import { ITEMS } from '../domain/items';
+import { nextOrderNumber, starsMissing, starsNeeded, totalStars } from '../domain/progress';
 import type { PlayerProgress } from '../domain/progress';
 import { ClosedBag } from './ClosedBag';
 import { Art, Chunky, Coin, Copy, ItemIcon, Sheet, Stage, Title } from './Kit';
 import { Moving } from './Moving';
 import { person, PEOPLE, star } from './art/peopleArt';
-import { pageName, pageOf, SHOPS } from './art/shops';
+import { pageName, pageOf } from './art/shops';
 
 export interface Win { earned: number; gain: number }
 
@@ -19,7 +20,9 @@ export function WinScreen({ order, win, progress, busy, onNext, onReplay, onHome
   order: Order; win: Win; progress: PlayerProgress; busy: boolean; onNext: () => void; onReplay: () => void; onHome: () => void;
 }) {
   const lv = order.level, still = progress.settings.reducedMotion, page = pageOf(order.number);
-  const at = (order.number - 1) % PER_SHOP + 1, togo = PER_SHOP - at, opens = !togo && page < SHOPS.length;
+  const at = (order.number - 1) % PER_SHOP + 1, togo = PER_SHOP - at;
+  const total = totalStars(progress.stars), needed = starsNeeded((page + 1) * PER_SHOP + 1), missing = starsMissing(progress.stars);
+  const isNew = nextOrderNumber(progress.stars) === order.number + 1 && !togo && !missing;
   const next = pageName(page + 1);
   const peek = [...new Set(lv.items)].sort((a, b) => ITEMS[b].h - ITEMS[a].h).slice(0, 3);
   return (
@@ -55,13 +58,17 @@ export function WinScreen({ order, win, progress, busy, onNext, onReplay, onHome
             <View style={{ flex: 1, justifyContent: 'center', gap: 8 }}>
               <Copy size={19} lines={2} style={{ textAlign: 'center' }}>“{lv.thanks}”</Copy>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <Copy size={16}>{next}</Copy><Copy size={16}>{togo ? `${togo} ${togo === 1 ? 'order' : 'orders'} to go` : 'Open now!'}</Copy>
+                <Copy size={15}>{next}</Copy>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Copy size={15}>{togo ? `${togo} to go` : missing ? 'Not yet' : 'Open now!'}</Copy>
+                  <Art xml={star(true)} box="-4 -4 108 104" w={20} h={19} /><Copy size={15} color={total >= needed ? '#1c7f40' : undefined}>{total} / {needed}</Copy>
+                </View>
               </View>
               <View style={{ height: 20, borderRadius: 10, backgroundColor: '#f1d9b2', overflow: 'hidden' }}>
-                <View style={{ width: `${at / PER_SHOP * 100}%`, height: '100%', borderRadius: 10, backgroundColor: '#ff6fab', borderTopWidth: 5, borderColor: '#ffa9cd' }} />
+                <View style={{ width: `${Math.min(at / PER_SHOP, total / needed) * 100}%`, height: '100%', borderRadius: 10, backgroundColor: '#ff6fab', borderTopWidth: 5, borderColor: '#ffa9cd' }} />
               </View>
             </View>
-            <Chunky label={opens && page < SHOPS.length - 1 ? 'See the new shop' : 'Next customer'} disabled={busy} onPress={onNext} testID="next" />
+            <Chunky label={missing ? `Get ${missing} more ${missing === 1 ? 'star' : 'stars'}` : isNew ? 'See the new orders' : 'Next customer'} disabled={busy} onPress={onNext} testID="next" />
             <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
               <Chunky tone="gold" font="black" size={18} height={50} radius={20} label="Play it again" disabled={busy} onPress={onReplay} style={{ flex: 1 }} testID="replay" />
               <Chunky tone="gold" font="black" size={18} height={50} radius={20} label="Home" disabled={busy} onPress={onHome} style={{ flex: 1 }} testID="win-home" />

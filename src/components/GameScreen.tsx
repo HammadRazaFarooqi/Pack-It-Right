@@ -15,7 +15,7 @@ import { Moving } from './Moving';
 import { bagColors, openBag } from './art/bagArt';
 import type { BagColors } from './art/bagArt';
 import { CELL, DRIP, drawBroken, drawDino, drawItem, FROST } from './art/itemArt';
-import { person } from './art/peopleArt';
+import { person, star } from './art/peopleArt';
 import { pageOf, shopFor } from './art/shops';
 
 type Phase = 'intro' | 'play' | 'lift' | 'safe' | 'broken' | 'late';
@@ -522,6 +522,14 @@ export function CoinPill({ coins, edge }: { coins: number; edge: string }) {
   return (
     <View accessible accessibilityLabel={`${coins} coins`} style={[styles.coins, { borderColor: edge }]}>
       <Coin size={30} /><Text maxFontSizeMultiplier={1.1} style={styles.coinText}>{coins}</Text>
+    </View>
+  );
+}
+
+export function StarPill({ stars, edge }: { stars: number; edge: string }) {
+  return (
+    <View accessible accessibilityLabel={`${stars} stars`} style={[styles.coins, { borderColor: edge }]}>
+      <Art xml={star(true)} box="-4 -4 108 104" w={31} h={30} /><Text maxFontSizeMultiplier={1.1} style={styles.coinText}>{stars}</Text>
     </View>
   );
 }

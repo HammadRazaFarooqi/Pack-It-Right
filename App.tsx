@@ -7,7 +7,7 @@ import { applyBagExtra, applyBagText, applyCustomBagColor, applyUnlockTheme, can
 import { getOrder } from './src/domain/endless';
 import type { Order } from './src/domain/endless';
 import { PER_SHOP } from './src/domain/levels';
-import { applyWin, DEFAULT_PROGRESS, nextOrderNumber } from './src/domain/progress';
+import { applyWin, DEFAULT_PROGRESS, ORDER_SET, orderToPlay, starsMissing } from './src/domain/progress';
 import type { OrderSave, PlayerProgress } from './src/domain/progress';
 import { BagStudio } from './src/components/BagStudio';
 import { GameScreen } from './src/components/GameScreen';
@@ -15,7 +15,7 @@ import { HomeBanner } from './src/components/HomeBanner';
 import { HomeScreen } from './src/components/HomeScreen';
 import { LaunchLoading, LOADING_MS, StoreOpening } from './src/components/LaunchScreens';
 import { SettingsModal } from './src/components/SettingsModal';
-import { ShopMap } from './src/components/ShopMap';
+import { OrderMap } from './src/components/OrderMap';
 import { ShopOpening } from './src/components/ShopOpening';
 import { WinScreen } from './src/components/WinScreen';
 import type { Win } from './src/components/WinScreen';
@@ -63,7 +63,7 @@ function Game() {
   const play = useCallback((number: number, stars: number[], fresh = false) => {
     const saved = savedOrder.current?.number === number && !fresh ? savedOrder.current : null;
     const page = pageOf(number);
-    const opens = !saved && page > 0 && page <= SHOPS.length && (number - 1) % PER_SHOP === 0 && !stars[number - 1];
+    const opens = !saved && page > 0 && (number - 1) % PER_SHOP === 0 && (page <= SHOPS.length || (number - 1) % ORDER_SET === 0) && !stars[number - 1];
     setPaused(false);
     setScreen({ name: opens ? 'opening' : 'game', order: getOrder(number), save: saved, id: ++session.current });
   }, []);
@@ -116,7 +116,9 @@ function Game() {
     setScreen({ name: 'win', order, win: { earned, gain } });
   };
 
-  const nextOrder = async (number: number) => {
+  const nextOrder = async (played: number) => {
+    // Straight on, unless that order is done already or still waits for stars.
+    const number = starsMissing(progress.stars) || !progress.stars[played] ? orderToPlay(progress.stars, played) : played + 1;
     if (adLock.current) return;
     adLock.current = true;
     setAdBusy(true);
@@ -172,7 +174,7 @@ function Game() {
 
   const ready = loaded && (fontsReady || !!fontError);
   // The strips behind the status bar and the navigation bar continue the screen's own colours.
-  const shop = shopFor(pageOf('order' in screen ? screen.order.number : savedOrder.current?.number ?? nextOrderNumber(progress.stars)));
+  const shop = shopFor(pageOf('order' in screen ? screen.order.number : savedOrder.current?.number ?? orderToPlay(progress.stars)));
   const [above, below] = !ready ? ['#17a99c', '#17a99c'] : screen.name === 'game' || screen.name === 'home' ? [shop.edge, '#ffd9a0']
     : screen.name === 'opening' ? [shop.edge, shop.deep] : screen.name === 'win' ? ['#17a99c', '#fff6e6']
     : screen.name === 'naming' ? ['#17a99c', '#17a99c'] : ['#12444a', '#12444a'];
@@ -186,12 +188,12 @@ function Game() {
           <>
             <HomeScreen progress={progress} savedNumber={savedOrder.current?.number ?? null}
               bonusAvailable={canClaimDailyBonus(progress.dailyBonusDay, today)} bonusBusy={adBusy} onDailyBonus={claimDaily}
-              onPlay={(number) => play(number, progress.stars)} onShops={() => setScreen({ name: 'map' })} onStudio={() => setShowStudio(true)} onSettings={() => setShowSettings(true)} />
+              onPlay={(number) => play(number, progress.stars)} onOrders={() => setScreen({ name: 'map' })} onStudio={() => setShowStudio(true)} onSettings={() => setShowSettings(true)} />
             <HomeBanner />
           </>
         )}
         {ready && screen.name === 'map' && (
-          <ShopMap progress={progress} savedNumber={savedOrder.current?.number ?? null}
+          <OrderMap progress={progress} savedNumber={savedOrder.current?.number ?? null}
             onPlay={(number) => play(number, progress.stars)} onHome={() => setScreen({ name: 'home' })} />
         )}
         {ready && screen.name === 'opening' && (
@@ -202,7 +204,7 @@ function Game() {
             onSave={keepOrder} onWin={(fails) => finishOrder(screen.order, fails)} onHome={() => setScreen({ name: 'home' })} onSettings={() => setShowSettings(true)} />
         )}
         {ready && screen.name === 'win' && (
-          <WinScreen order={screen.order} win={screen.win} progress={progress} busy={adBusy} onNext={() => void nextOrder(screen.order.number + 1)}
+          <WinScreen order={screen.order} win={screen.win} progress={progress} busy={adBusy} onNext={() => void nextOrder(screen.order.number)}
             onReplay={() => play(screen.order.number, progress.stars, true)} onHome={() => setScreen({ name: 'home' })} />
         )}
         {ready && screen.name === 'naming' && (

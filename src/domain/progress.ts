@@ -1,5 +1,6 @@
 import type { BagDecoration, BagExtraId, CosmeticBagTheme } from './customization';
 import { getOrder } from './endless';
+import { PER_SHOP } from './levels';
 import type { ItemId } from './items';
 import { landing } from './rules';
 import type { Placed } from './rules';
@@ -98,10 +99,39 @@ export function applyWin(current: PlayerProgress, number: number, fails: number)
   return { progress, earned, gain };
 }
 
-/** The first order without a star. */
+/** The first order without a star. It may still be waiting for stars: see starsMissing. */
 export function nextOrderNumber(stars: number[]): number {
   const gap = stars.findIndex((value) => !value);
   return (gap < 0 ? stars.length : gap) + 1;
+}
+
+/** Orders shown at a time. The next set appears once this one is complete. */
+export const ORDER_SET = 60;
+/** Each group of fifteen orders asks for this many more stars than the one before. Fifteen orders hold 45. */
+export const STARS_PER_GROUP = 25;
+
+export const totalStars = (stars: number[]) => stars.reduce((sum, value) => sum + value, 0);
+export const starsNeeded = (number: number) => Math.floor((number - 1) / PER_SHOP) * STARS_PER_GROUP;
+
+/** Stars still missing before the next order opens. */
+export const starsMissing = (stars: number[]) => Math.max(0, starsNeeded(nextOrderNumber(stars)) - totalStars(stars));
+
+export function isOpen(stars: number[], number: number): boolean {
+  return !!stars[number - 1] || (number === nextOrderNumber(stars) && !starsMissing(stars));
+}
+
+/** The order to play next. When stars are missing, one that still has some to give, looking onward from the last one played. */
+export function orderToPlay(stars: number[], after = 0): number {
+  const next = nextOrderNumber(stars);
+  if (!starsMissing(stars)) return next;
+  const improvable = stars.flatMap((value, i) => value > 0 && value < 3 ? [i + 1] : []);
+  return improvable.find((number) => number > after) ?? improvable[0] ?? next;
+}
+
+/** The last order on show: 60, then 120 once the first 60 are complete, and so on. */
+export function lastOrderShown(stars: number[]): number {
+  const reached = nextOrderNumber(stars) - (starsMissing(stars) ? 1 : 0);
+  return Math.max(1, Math.ceil(reached / ORDER_SET)) * ORDER_SET;
 }
 
 /** Reads a half-packed order, or null when it no longer matches the order it was saved from. */

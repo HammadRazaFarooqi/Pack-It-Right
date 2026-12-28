@@ -1,29 +1,52 @@
 import { ANSWERS } from './answers';
 import { ITEMS } from './items';
 import type { ItemId } from './items';
-import { LEVELS } from './levels';
-import type { Level, Wish } from './levels';
+import { LEVELS, PER_SHOP } from './levels';
+import type { Level, Who, Wish } from './levels';
 import { check, landing } from './rules';
 import type { Placed } from './rules';
 
 export interface Order { number: number; level: Level; answer: number[][] }
 
-// Orders after the three shops are built backwards from a finished, safe bag, so each one has an answer.
+/*
+ * Orders after the 45 written ones. Each is built backwards from a finished, safe bag, so it always has an answer.
+ * Then it is packed at random many times: if that works too often, the order is too easy and another one is tried.
+ */
+
 const POOLS: ItemId[][] = [
   ['milk', 'apples', 'eggs', 'can', 'melon', 'bread', 'juice', 'cereal', 'cake', 'chips', 'soap', 'sponge'],
   ['tub', 'lolly', 'cones', 'coffee', 'cake', 'milk', 'juice', 'melon', 'can', 'chips', 'cereal'],
   ['dino', 'teddy', 'robot', 'blocks', 'drum', 'ball', 'gift', 'globe'],
 ];
-const STORIES = [
-  'I am back! Your bags are the best in town. Can you do it one more time?',
-  'I told all my friends about you. No pressure, but they are watching!',
-  'I am in a good mood today. Pack it well and I will stay that way!',
-  'Same shop, new shopping. I could not carry it all without you!',
-  'I tried packing this myself at home. Let us never talk about that.',
-  'My shopping list got a little long. All right, it got very long.',
-  'I walked past three other shops to come here. You are worth it!',
-  'One bag, a lot of things. If anyone can do it, you can!',
+
+const GREETINGS: Record<Who, string[]> = {
+  granny: ['Hello again, dear!', 'My knees hurt, but I came for you.'],
+  farmer: ['Howdy! The cows say hi.', 'I parked my tractor outside.'],
+  kid: ['Hi! It is me again!', 'I can reach the counter now!'],
+  chef: ['My kitchen needs you!', 'Tonight I cook for forty people.'],
+  runner: ['Phew! I ran all the way here.', 'Hi! I am warming up.'],
+  gym: ['I lifted a car today. Easy.', 'Hello! Look at this arm.'],
+  picky: ['I hope it is done right this time.', 'I will be checking your work.'],
+  dad: ['Quick, the kids are in the car!', 'I forgot the list, so I took it all.'],
+  clown: ['Honk honk! Guess who?', 'My shoes are too big for this shop.'],
+  astro: ['We launch in one hour!', 'Space food is awful. Help!'],
+  teacher: ['Good morning, class! I mean, hello!', 'My class was noisy today.'],
+  pirate: ['Ahoy! I found my way back.', 'My parrot told me to come here.'],
+  queen: ['Your Queen has returned.', 'The royal kitchen is empty again.'],
+  wizard: ['I appeared by magic!', 'My spell turned dinner into a frog.'],
+  penguin: ['Hello! It is too hot outside.', 'I slid all the way here.'],
+};
+const REQUESTS = [
+  ['Pack this well, heavy things down low.', 'All this food has to get home in one piece.', 'Please keep the soft things safe.'],
+  ['Everything frozen must stay cold.', 'It is a long, warm walk home, so mind the ice cream.', 'I want no puddles, please!'],
+  ['The eggs may hatch on the way, so leave them room.', 'It is a present, so no squashed toys!', 'These toys have a long trip ahead.'],
 ];
+const SAY = ['Heavy things go below!', 'Keep it cold, please!', 'Leave room for the dino!'];
+const THANKS = ['Perfect! See you soon!', 'You are the best packer in town!', 'Not a scratch! Thank you!', 'Wow, that was neat work!', 'I am telling all my friends!', 'That is how you pack a bag!'];
+const OOPS = ['Oh no, my things!', 'Oops! That did not work.', 'Hmm, that looks bad.', 'Oh dear, what a mess!'];
+
+const NAMES = Object.fromEntries(LEVELS.map(({ who, name }) => [who, name])) as Record<Who, string>;
+const CROWD = Object.keys(GREETINGS) as Who[];
 
 function randomFrom(seed: number) {
   let a = seed >>> 0;
@@ -35,76 +58,143 @@ function randomFrom(seed: number) {
   };
 }
 
+function shuffle<T>(list: T[], random: () => number): T[] {
+  const mixed = [...list];
+  for (let i = mixed.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
+  }
+  return mixed;
+}
+
+/** Who brings this order, without building it. Everyone comes once in fifteen orders, never twice in a row. */
+export function customerOf(number: number): { who: Who; name: string } {
+  if (number <= LEVELS.length) return LEVELS[number - 1];
+  const page = Math.floor((number - 1) / PER_SHOP), at = (number - 1) % PER_SHOP;
+  const lineUp = (p: number) => shuffle(CROWD, randomFrom(p * 6151));
+  const today = lineUp(page), before = page * PER_SHOP > LEVELS.length ? lineUp(page - 1)[PER_SHOP - 1] : LEVELS[LEVELS.length - 1].who;
+  if (today[0] === before) [today[0], today[7]] = [today[7], today[0]];
+  return { who: today[at], name: NAMES[today[at]] };
+}
+
+/** How often packing without thinking works, from 0 to 1. */
+export function luck(level: Level, random: () => number, tries = 40): number {
+  let wins = 0;
+  for (let t = 0; t < tries; t++) {
+    const placed: Placed[] = [];
+    for (const i of shuffle(level.items.map((_, k) => k), random)) {
+      const rot = !!ITEMS[level.items[i]].turns && random() < 0.5, bag = Math.floor(random() * (level.bags ?? 1));
+      const first = Math.floor(random() * level.cols);
+      for (let k = 0; k < level.cols; k++) { // the first column with room, so a full column alone does not count as a mistake
+        const col = (first + k) % level.cols, row = landing(level, placed, i, bag, col, rot);
+        if (row >= 0) { placed.push({ i, bag, col, row, rot }); break; }
+      }
+    }
+    if (placed.length === level.items.length && check(level, placed).ok) wins++;
+  }
+  return wins / tries;
+}
+
 function build(number: number, attempt: number): Order | null {
   const random = randomFrom(number * 7919 + attempt * 104729);
   const pick = <T,>(list: T[]) => list[Math.floor(random() * list.length)];
-  const shop = Math.floor((number - 1) / 15) % 3;
-  const rows = random() < 0.45 ? 4 : 3, count = rows === 4 ? 8 : 6 + Math.floor(random() * 2);
-  const level = { ...pick(LEVELS), cols: 4, rows, items: [] as ItemId[], bags: undefined, limit: undefined, moves: undefined, wish: undefined } as Level;
+  const theme = Math.floor((number - 1) / PER_SHOP) % POOLS.length, hard = Math.min(1, (number - LEVELS.length) / 90);
+  const { who, name } = customerOf(number);
+  // Two bags bring a weight limit. Frozen things need too much company for that.
+  const twoBags = theme !== 1 && random() < 0.3;
+  const wide = random() < 0.35, tall = !wide && random() < 0.6;
+  const level: Level = {
+    who, name, story: '', say: SAY[theme], thanks: pick(THANKS), oops: pick(OOPS),
+    cols: twoBags ? 2 : wide ? 5 : 4, rows: twoBags || wide ? 3 : tall ? 4 : 3, items: [], ...(twoBags ? { bags: 2 as const } : {}),
+  };
+  const count = 6 + Math.floor(random() * (hard < 0.4 ? 2 : 3));
+
   const placed: Placed[] = [];
   const add = (id: ItemId) => {
-    const spots: Placed[] = [];
-    level.items.push(id);
-    const i = level.items.length - 1;
+    const i = level.items.push(id) - 1, spots: Placed[] = [];
     for (const rot of ITEMS[id].turns ? [false, true] : [false]) {
-      for (let col = 0; col < level.cols; col++) {
-        const row = landing(level, placed, i, 0, col, rot);
-        if (row < 0) continue;
-        const spot = { i, bag: 0, col, row, rot };
-        if (check(level, [...placed, spot]).ok) spots.push(spot);
+      for (let bag = 0; bag < (level.bags ?? 1); bag++) {
+        for (let col = 0; col < level.cols; col++) {
+          const row = landing(level, placed, i, bag, col, rot);
+          const spot = { i, bag, col, row, rot };
+          if (row >= 0 && check(level, [...placed, spot]).ok) spots.push(spot);
+        }
       }
     }
     if (!spots.length) { level.items.pop(); return; }
-    placed.push(pick(spots));
+    // Prefer standing on something: tall piles make better puzzles than one flat row.
+    const stacked = spots.filter((spot) => spot.row > 0);
+    placed.push(pick(stacked.length && random() < 0.6 ? stacked : spots));
   };
-  if (shop === 1) { add('ice'); add('tub'); }
-  if (shop === 2) add('blocks');
+  if (theme === 1) { add('ice'); add(pick(['tub', 'lolly'])); }
+  if (theme === 2) { add(pick(['blocks', 'drum'])); add('dino'); }
+  if (twoBags && random() < 0.4) add('balloon');
   for (let tries = 0; tries < 60 && level.items.length < count; tries++) {
-    const id = pick(POOLS[shop]);
+    const id = pick(POOLS[theme]);
     if (level.items.filter((other) => other === id).length < 2) add(id);
   }
-  if (level.items.length < count - 1) return null;
-  if (shop === 2 && !level.items.includes('dino')) return null;
+  if (level.items.length < count) return null;
+  if (theme === 1 && level.items.filter((id) => ITEMS[id].frozen).length < 2) return null;
+  if (theme === 2 && !level.items.includes('dino')) return null;
 
+  if (twoBags) {
+    const { kg } = check(level, placed);
+    level.limit = Math.max(...kg);
+    if (Math.min(...kg) < 1 || kg[0] + kg[1] < level.limit * 1.5) return null;
+    level.say = `Only ${level.limit} in each bag!`;
+  }
   const single = placed.filter((p) => level.items.filter((id) => id === level.items[p.i]).length === 1);
   const wishes: Wish[] = [];
   for (const a of single) {
     const top: Wish = { top: level.items[a.i] };
-    if (a.row > 0 && ITEMS[level.items[a.i]].holds > 0 && check({ ...level, wish: top }, placed).ok) wishes.push(top);
+    // Things that must be on top anyway make no wish.
+    if (a.row > 0 && ITEMS[level.items[a.i]].holds > 1 && check({ ...level, wish: top }, placed).ok) wishes.push(top);
     for (const b of single) {
       const beside: Wish = { beside: [level.items[a.i], level.items[b.i]] };
       if (a.i < b.i && check({ ...level, wish: beside }, placed).ok) wishes.push(beside);
     }
   }
-  level.story = pick(STORIES);
-  level.say = shop === 1 ? 'Keep it cold, please!' : shop === 2 ? 'Leave room for the dino!' : 'Heavy things go below!';
-  const twist = random();
-  if (twist < 0.5 && wishes.length) {
+  let extra = '';
+  if (wishes.length && random() < 0.55 + hard * 0.25) {
     level.wish = pick(wishes);
     const names = (level.wish.beside ?? [level.wish.top!]).map((id) => ITEMS[id].name.toLowerCase());
     level.say = level.wish.top ? `Keep the ${names[0]} on top!` : `Keep ${names.join(' and ')} together!`;
-  } else if (twist < 0.75) {
-    level.moves = level.items.length + 2;
-    level.story = `I am in a hurry today! You have ${level.moves} moves, then I have to run.`;
-    level.say = 'Quick, please!';
+    extra = level.wish.top ? ` The ${names[0]} goes on top!` : ` ${ITEMS[level.wish.beside![0]].name} and ${names[1]} stay together!`;
   }
+  if (random() < 0.2 + hard * 0.2) {
+    level.moves = level.items.length + (hard < 0.5 ? 3 : 2);
+    extra += ` You have ${level.moves} moves!`;
+  } else if (twoBags) extra += ` Each bag holds ${level.limit}.`;
+  level.story = `${pick(GREETINGS[who])} ${extra ? extra.trim() : pick(REQUESTS[theme])}`;
+
   // Shuffle the belt so its order does not give the answer away.
-  const belt = level.items.map((_, i) => i);
-  for (let i = belt.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [belt[i], belt[j]] = [belt[j], belt[i]];
-  }
-  const items = belt.map((i) => level.items[i]);
-  return { number, level: { ...level, items }, answer: placed.map((p) => [belt.indexOf(p.i), p.bag, p.col, p.row, p.rot ? 1 : 0]) };
+  const belt = shuffle(level.items.map((_, i) => i), random);
+  level.items = belt.map((i) => level.items[i]);
+  return { number, level, answer: placed.map((p) => [belt.indexOf(p.i), p.bag, p.col, p.row, p.rot ? 1 : 0]) };
 }
+
+const recent = new Map<number, Order>();
 
 /** The same number always gives the same order, so a saved order can be continued offline. */
 export function getOrder(number: number): Order {
   if (number <= LEVELS.length) return { number, level: LEVELS[number - 1], answer: ANSWERS[number - 1] };
-  for (let attempt = 0; attempt < 30; attempt++) {
+  const known = recent.get(number);
+  if (known) return known;
+  // Orders get stricter until about order 135. Every fifth order is a breather.
+  const breather = number % 5 === 1, [low, high] = breather ? [0.08, 0.35] : [0, 0.2 - 0.12 * Math.min(1, (number - LEVELS.length) / 90)];
+  let best: Order | null = null, nearest = 2;
+  for (let attempt = 0, built = 0; attempt < 60 && built < 8; attempt++) {
     const order = build(number, attempt);
-    if (order) return order;
+    if (!order) continue;
+    built++;
+    const chance = luck(order.level, randomFrom(number * 31 + attempt));
+    const off = Math.max(low - chance, chance - high, 0);
+    if (off < nearest) { best = order; nearest = off; }
+    if (!off) break;
   }
   const again = (number - 1) % LEVELS.length;
-  return { number, level: LEVELS[again], answer: ANSWERS[again] };
+  const order = best ?? { number, level: LEVELS[again], answer: ANSWERS[again] };
+  if (recent.size > 20) recent.clear();
+  recent.set(number, order);
+  return order;
 }

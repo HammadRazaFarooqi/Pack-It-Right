@@ -14,7 +14,7 @@ const { LEVELS, PER_SHOP } = await import('../src/domain/levels.ts');
 const { ANSWERS } = await import('../src/domain/answers.ts');
 const { ITEMS } = await import('../src/domain/items.ts');
 const { check, landing, hintFor, isFree } = await import('../src/domain/rules.ts');
-const { getOrder } = await import('../src/domain/endless.ts');
+const { getOrder, customerOf, luck } = await import('../src/domain/endless.ts');
 
 // Every order: the stored answer drops legally, finishes safely, and hints alone finish the order.
 function prove({ number, level, answer }) {
@@ -50,7 +50,18 @@ for (let number = LEVELS.length + 1; number <= 1045; number++) {
   if (number <= 145) signatures.add([...order.level.items].sort().join());
 }
 assert(signatures.size >= 80, `only ${signatures.size} different orders in 100`);
-assert.deepEqual(getOrder(500), getOrder(500));
+const again = JSON.stringify(getOrder(500));
+for (let number = 501; number < 530; number++) getOrder(number); // push it out of the cache
+assert.equal(JSON.stringify(getOrder(500)), again, 'an order changed');
+for (let number = 46; number <= 645; number++) {
+  assert.equal(customerOf(number).who, getOrder(number).level.who);
+  assert.notEqual(customerOf(number).who, customerOf(number - 1).who, `order ${number}: same customer twice in a row`);
+  assert(getOrder(number).level.story.length <= 125, `order ${number}: story does not fit`);
+}
+let seed = 7;
+const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+const chances = Array.from({ length: 150 }, (_, i) => luck(getOrder(46 + i).level, random, 100));
+assert(chances.filter((chance) => chance > 0.4).length <= 3, 'too many orders pack themselves');
 
 // Each rule breaks when it should.
 const level = (items, extra = {}) => ({ cols: 2, rows: 3, items, ...extra });
@@ -70,7 +81,7 @@ assert.equal(check(level(['can', 'juice'], { wish: { beside: ['can', 'juice'] } 
 assert.equal(isFree(level(['can', 'chips']), [at(0, 0, 0), at(1, 0, 1)], at(0, 0, 0)), false);
 assert(Object.values(ITEMS).every((item) => item.w * item.h <= 2));
 
-const { DEFAULT_PROGRESS, applyWin, parseProgress, repairSave } = await import('../src/domain/progress.ts');
+const { DEFAULT_PROGRESS, applyWin, parseProgress, repairSave, isOpen, lastOrderShown, orderToPlay, starsMissing, starsNeeded } = await import('../src/domain/progress.ts');
 const { applyBagExtra, applyBagText, applyCustomBagColor, applyUnlockTheme, normalizeBagColor, canClaimDailyBonus, cleanPrintText, interstitialDue } =
   await import('../src/domain/customization.ts');
 
@@ -84,6 +95,18 @@ assert.equal(better.gain, 15);
 assert.equal(better.progress.completedCheckouts, 1, 'a replay must not count towards ads');
 assert.equal(applyWin(better.progress, 1, 5).gain, 0);
 assert.equal(applyWin(better.progress, 1, 5).progress.stars[0], 3);
+// Stars open each group of fifteen, and sixty finished orders open the next sixty.
+const run = (count, value) => Array(count).fill(value);
+assert.deepEqual([1, 15, 16, 31, 46, 61].map(starsNeeded), [0, 0, 25, 50, 75, 100]);
+assert.deepEqual([isOpen([], 1), isOpen([], 2), isOpen([1], 2), isOpen([1], 3)], [true, false, true, false]);
+assert.equal(starsMissing(run(15, 1)), 10);
+assert.equal(isOpen(run(15, 1), 16), false);
+assert.equal(orderToPlay(run(15, 1), 15), 1);
+assert.equal(orderToPlay(run(15, 1), 4), 5);
+assert.equal(isOpen([...run(10, 2), ...run(5, 1)], 16), true);
+assert.equal(orderToPlay([...run(10, 2), ...run(5, 1)]), 16);
+assert.equal(isOpen([...run(20, 1)], 20), true, 'a packed order never locks again');
+assert.deepEqual([[], run(59, 3), run(60, 1), run(60, 2)].map(lastOrderShown), [60, 60, 60, 120]);
 // A 1.0.0 save keeps its coins, name, styles and settings, and starts the new orders at 1.
 const old = parseProgress(JSON.stringify({ coins: 77, storeName: 'Raza Mart', unlockedOrderNumber: 30, unlockedThemes: ['classic_kraft', 'market_olive'],
   activeTheme: 'market_olive', settings: { musicEnabled: true, gridAssistDefault: true }, orderRecords: { order_1: { safeCleared: true } } }));

@@ -13,15 +13,20 @@ export function HomeBanner() {
     void initializeAds().then((ok) => { if (mounted) setReady(ok); });
     return () => { mounted = false; };
   }, []);
-  if (!ready || !adsSdk || availableWidth < 200 || height < 340) return null;
-  return <AdaptiveBanner key={availableWidth} width={availableWidth} />;
+  if (height < 340) return null;
+  // The room is kept from the start, so the Play button does not jump when the ad arrives.
+  return (
+    <View style={[styles.slot, { minHeight: width >= 600 ? 106 : 70 }]} testID="banner-slot">
+      {ready && adsSdk && availableWidth >= 200 && <AdaptiveBanner key={availableWidth} width={availableWidth} />}
+    </View>
+  );
 }
 
 function AdaptiveBanner({ width }: { width: number }) {
   const [loaded, setLoaded] = useState(false);
   const sdk = adsSdk!;
   return (
-    <View style={[styles.slot, !loaded && styles.pending]} pointerEvents={loaded ? 'auto' : 'none'}>
+    <View style={!loaded && styles.pending} pointerEvents={loaded ? 'auto' : 'none'}>
       <sdk.BannerAd
         unitId={sdk.TestIds.ADAPTIVE_BANNER}
         size={sdk.BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
@@ -35,7 +40,6 @@ function AdaptiveBanner({ width }: { width: number }) {
 }
 
 const styles = StyleSheet.create({
-  slot: { alignItems: 'center', paddingTop: 8, paddingBottom: 8, backgroundColor: '#f5efe1',
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c7bda8' },
-  pending: { height: 0, opacity: 0, overflow: 'hidden', paddingTop: 0, paddingBottom: 0, borderTopWidth: 0 },
+  slot: { alignItems: 'center', justifyContent: 'flex-end', paddingVertical: 3, backgroundColor: '#ffd9a0' },
+  pending: { height: 0, opacity: 0, overflow: 'hidden' },
 });
