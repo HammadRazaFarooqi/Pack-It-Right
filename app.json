@@ -44,6 +44,12 @@
       ],
       "expo-font"
     ],
-    "icon": "./assets/branding/icon.png"
+    "icon": "./assets/branding/icon.png",
+    "extra": {
+      "eas": {
+        "projectId": "9c019a78-a668-4299-a40e-29c2a68873a7"
+      }
+    },
+    "owner": "hammadrazafarooqis-team"
   }
 }
