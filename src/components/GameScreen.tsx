@@ -5,8 +5,9 @@ import { ITEMS } from '../domain/items';
 import type { Item, ItemId } from '../domain/items';
 import { HINTS_PER_ORDER } from '../domain/progress';
 import type { OrderSave, PlayerProgress } from '../domain/progress';
-import { check, hintFor, isFree, landing, size } from '../domain/rules';
+import { check, hintFor, isFree, landing, size, takeOut } from '../domain/rules';
 import type { Check, Placed } from '../domain/rules';
+import type { RewardResult } from '../services/ads';
 import { soundEngine } from '../services/feedback';
 import { Backdrops, BeltItem, Goal, WeightBar } from './GameParts';
 import { Art, Chunky, Coin, Copy, FONT, INK, native, Sheet, Stage, Title } from './Kit';
@@ -19,17 +20,21 @@ import { person, star } from './art/peopleArt';
 import { pageOf, shopFor } from './art/shops';
 
 type Phase = 'intro' | 'play' | 'lift' | 'safe' | 'broken' | 'late';
-interface Ghost extends Placed { hint?: boolean }
+/** What the hint is showing: put this item there, or take it out. It stays until the player has done it. */
+interface Tip { spot: Placed; out: boolean }
 interface Play {
   phase: Phase; placed: Placed[]; hist: Placed[][]; rot: Record<number, boolean>;
   used: number; fails: number; hints: number; say: string; touched: boolean;
   /** The item that just fell, and how far. */
   fresh: { i: number; drop: number } | null;
-  ghost: Ghost | null;
+  ghost: Placed | null;
+  tip: Tip | null;
   /** Item index under the finger, or chosen in tap-to-place. */
   drag: { i: number; rot: boolean } | null;
   picked: number | null;
   fail: { title: string; text: string; canFix: boolean } | null;
+  /** Out of hints: a video can add one. */
+  offer: 'ask' | 'loading' | 'none' | null;
 }
 interface Grab { i: number; from?: Placed; rot: boolean; moved: boolean; before: Placed[]; x: number; y: number }
 
@@ -41,20 +46,21 @@ interface Props {
   progress: PlayerProgress;
   paused: boolean;
   onPause: (paused: boolean) => void;
+  onWatchVideo: () => Promise<RewardResult>;
   onSave: (save: OrderSave) => void;
   onWin: (fails: number) => void;
   onHome: () => void;
   onSettings: () => void;
 }
 
-export function GameScreen({ order, save, progress, paused, onPause, onSave, onWin, onHome, onSettings }: Props) {
+export function GameScreen({ order, save, progress, paused, onPause, onWatchVideo, onSave, onWin, onHome, onSettings }: Props) {
   const lv = order.level, bags = lv.bags ?? 1, still = progress.settings.reducedMotion;
   const shop = shopFor(pageOf(order.number));
   const colors = useMemo(() => bagColors(progress.activeTheme, progress.bagDecoration), [progress.activeTheme, progress.bagDecoration]);
 
   const begin = (phase: Phase, from: OrderSave | null, fails = 0, hints = HINTS_PER_ORDER): Play => ({
     phase, placed: from?.placed ?? [], hist: [], rot: from?.rot ?? {}, used: from?.used ?? 0, fails: from?.fails ?? fails, hints: from?.hints ?? hints,
-    say: phase === 'intro' ? 'Hello!' : lv.say, touched: !!from?.placed.length, fresh: null, ghost: null, drag: null, picked: null, fail: null,
+    say: phase === 'intro' ? 'Hello!' : lv.say, touched: !!from?.placed.length, fresh: null, ghost: null, tip: null, drag: null, picked: null, fail: null, offer: null,
   });
   const [play, setPlay] = useState<Play>(() => begin(save ? 'play' : 'intro', save));
   // Touch events arrive faster than renders, so handlers read and write this copy.
@@ -106,6 +112,7 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
     soundEngine.playPlace();
     react();
     keep();
+    afterChange();
     outOfMoves();
   };
 
@@ -127,7 +134,7 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
     return Array.from({ length: bags }, (_, b) => b).findIndex((b) => x > bagX(b) - 14 && x < bagX(b) + lv.cols * CELL + 14);
   };
 
-  const target = (d: Grab): Ghost | null => {
+  const target = (d: Grab): Placed | null => {
     const s = size(lv.items[d.i], d.rot), cx = d.x + s.w * CELL / 2, bottom = d.y + s.h * CELL;
     if (bottom > 662 || bottom < top - 150 + s.h * CELL || s.w > lv.cols) return null;
     const bag = bags === 2 && cx > 195 ? 1 : 0, x = bagX(bag);
@@ -186,13 +193,14 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
     } else if (d.from) { // dropped outside the bag: it goes back to the belt
       set({ hist: [...now.current.hist, d.before], rot: { ...now.current.rot, [d.i]: d.rot }, say: lv.say });
       keep();
+      afterChange();
     }
   };
 
   const touch = {
     start: (pageX: number, pageY: number) => {
       const s = now.current;
-      if (s.phase !== 'play' || paused || grab.current) return false;
+      if (s.phase !== 'play' || s.offer || paused || grab.current) return false;
       const { x, y } = point(pageX, pageY), bag = bagAt(x, y);
       if (s.picked !== null && bag >= 0) { tapBag(bag, x); return false; }
       const hit = itemAt(x, y);
@@ -217,7 +225,7 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
       const { x, y } = point(x0 + dx, y0 + dy);
       hold(d, x, y);
       const spot = target(d), was = now.current.ghost;
-      if (!was !== !spot || (spot && was && (was.hint || was.col !== spot.col || was.bag !== spot.bag || was.row !== spot.row))) set({ ghost: spot });
+      if (!was !== !spot || (spot && was && (was.col !== spot.col || was.bag !== spot.bag || was.row !== spot.row))) set({ ghost: spot });
     },
     end: () => finish(false),
     cancel: () => finish(true),
@@ -244,17 +252,53 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
     soundEngine.playRotate();
     react();
     keep();
+    afterChange();
+  };
+  const showTip = (tip: Tip) => {
+    const name = ITEMS[lv.items[tip.spot.i]].name.toLowerCase(), { rot } = now.current;
+    set({ tip, picked: null, fresh: null, ghost: null, touched: true, rot: tip.out ? rot : { ...rot, [tip.spot.i]: tip.spot.rot },
+      say: tip.out ? `Take the ${name} out first.` : `Put the ${name} here.` });
+  };
+  const nextTip = (): Tip | null => {
+    const { placed } = now.current, r = check(lv, placed);
+    const put = r.crushed.length || r.soapy.length || r.hot.length || r.stuck.length ? undefined : hintFor(lv, order.answer, placed);
+    const spot = put ?? takeOut(lv, order.answer, placed);
+    return spot ? { spot, out: !put } : null;
+  };
+  // Taking something out is half a hint: the next step follows by itself until an item is shown its place.
+  const afterChange = () => {
+    const { tip } = now.current;
+    if (!tip) return;
+    set({ tip: null });
+    if (!tip.out) return;
+    later(() => {
+      const s = now.current;
+      if (s.phase !== 'play' || s.drag || s.tip || (allIn() && check(lv, s.placed).ok)) return;
+      const next = nextTip();
+      if (next) showTip(next);
+    }, 350);
   };
   const hint = () => {
     const s = now.current;
     if (s.phase !== 'play' || s.drag) return;
-    if (s.hints < 1) { soundEngine.playInvalid(); set({ say: 'No hints left on this order.' }); return; }
-    const r = check(lv, s.placed);
-    if (allIn() && r.ok) { set({ say: 'It is ready. Press LIFT!' }); return; }
-    const next = r.crushed.length || r.soapy.length ? undefined : hintFor(lv, order.answer, s.placed);
-    set({ hints: s.hints - 1, touched: true, picked: null, fresh: null, ...(next
-      ? { rot: { ...s.rot, [next.i]: next.rot }, ghost: { ...next, hint: true }, say: `Drop the ${ITEMS[lv.items[next.i]].name.toLowerCase()} here.` }
-      : { say: 'Take something out and try again.' }) });
+    if (s.tip) { showTip({ ...s.tip }); return; }
+    if (allIn() && check(lv, s.placed).ok) { set({ say: 'It is ready. Press LIFT!' }); return; }
+    const next = nextTip();
+    if (!next) return;
+    if (left() < lv.items.length - s.placed.length + Number(next.out)) { soundEngine.playInvalid(); set({ say: 'Too few moves left. Pause and start over.' }); return; }
+    if (s.hints < 1) { soundEngine.playPickup(); set({ offer: 'ask', picked: null }); return; }
+    set({ hints: s.hints - 1 });
+    showTip(next);
+    soundEngine.playRotate();
+    keep();
+  };
+
+  const watchForHint = async () => {
+    if (now.current.offer === 'loading') return;
+    set({ offer: 'loading' });
+    const result = await onWatchVideo();
+    if (result !== 'earned') { set({ offer: result === 'closed' ? null : 'none' }); return; }
+    set({ offer: null, hints: now.current.hints + 1, say: 'You got a hint! Tap the bulb.' });
     soundEngine.playRotate();
     keep();
   };
@@ -263,7 +307,7 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
     if (now.current.phase !== 'play' || now.current.drag) return;
     if (!allIn()) { soundEngine.playInvalid(); set({ say: 'Pack everything first!' }); return; }
     const r = check(lv, now.current.placed);
-    set({ phase: 'lift', fresh: null, ghost: null, picked: null, say: 'Here we go...' });
+    set({ phase: 'lift', fresh: null, ghost: null, tip: null, picked: null, say: 'Here we go...' });
     soundEngine.playLift();
     if (still) lift.setValue(1);
     else Animated.timing(lift, { toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: native }).start();
@@ -323,7 +367,7 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
 
             {lv.items.map((id, i) => (
               <BeltItem key={i} id={id} slot={slots[i]} rot={!!s.rot[i]} gone={s.placed.some((p) => p.i === i) || s.drag?.i === i}
-                hot={s.picked === i || (!!s.ghost?.hint && s.ghost.i === i)} weight={!!lv.limit} />
+                hot={s.picked === i || s.tip?.spot.i === i} weight={!!lv.limit} />
             ))}
 
             <View pointerEvents="none" style={styles.row}>
@@ -357,10 +401,12 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
                 <Art xml={UNDO} box="0 0 34 34" w={34} h={34} />
               </Chunky>
               <View style={{ width: 66 }}>
-                <Chunky tone="gold" height={66} radius={21} a11y={`Hint, ${s.hints} left`} onPress={hint} testID="hint">
+                <Chunky tone="gold" height={66} radius={21} a11y={s.hints ? `Hint, ${s.hints} left` : 'Watch a video for a hint'} onPress={hint} testID="hint">
                   <Art xml={BULB} box="0 0 34 38" w={34} h={38} />
                 </Chunky>
-                <View pointerEvents="none" style={styles.badge}><Text allowFontScaling={false} style={styles.badgeText}>{s.hints}</Text></View>
+                <View pointerEvents="none" style={styles.badge}>{s.hints
+                  ? <Text allowFontScaling={false} style={styles.badgeText}>{s.hints}</Text>
+                  : <Art xml={VIDEO} box="0 0 14 14" w={14} h={14} />}</View>
               </View>
               <Chunky tone={full ? 'go' : 'off'} label="LIFT!" size={36} height={66} style={{ flex: 1 }} onPress={liftBag} testID="lift" />
             </View>
@@ -370,6 +416,11 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
                 style={{ position: 'absolute', left: slots[1].x + slots[1].w / 2 - 15, top: 700 }}>
                 <Art xml={HAND} box="-4 -6 52 68" w={52} h={68} />
               </Moving>
+            )}
+
+            {s.tip && s.phase === 'play' && !s.drag && s.picked === null && !paused && (
+              <TipDemo key={`${s.tip.out}.${s.tip.spot.i}.${s.tip.spot.bag}.${s.tip.spot.col}.${s.tip.spot.row}`} tip={s.tip} id={lv.items[s.tip.spot.i]}
+                slot={slots[s.tip.spot.i]} bagLeft={bagX(s.tip.spot.bag)} bagTop={top} still={still} />
             )}
 
             {s.drag && <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, transform: finger.getTranslateTransform() }}>
@@ -389,6 +440,17 @@ export function GameScreen({ order, save, progress, paused, onPause, onSave, onW
                 <Copy style={{ textAlign: 'center', flex: 1, marginTop: 6, fontFamily: FONT.bold }}>{s.fail.text}</Copy>
                 <Chunky label={s.fail.canFix ? 'Fix it' : 'Start over'} onPress={afterFail} testID="fix" />
               </Sheet>
+            )}
+            {s.offer && !paused && (
+              <>
+                <View style={[styles.dim, { left: -area.side, right: -area.side, bottom: -area.below }]} />
+                <Sheet size={area} still={still} height={292} style={{ gap: 12 }}>
+                  <Title size={34} color={INK}>{s.offer === 'none' ? 'No video right now' : 'Need a hint?'}</Title>
+                  <Copy style={{ textAlign: 'center', flex: 1, fontFamily: FONT.bold }}>{s.offer === 'none' ? 'Check your internet, then try again.' : 'Watch a short video to get 1 more hint.'}</Copy>
+                  <Chunky label={s.offer === 'loading' ? 'Opening...' : s.offer === 'none' ? 'Try again' : 'Watch video'} disabled={s.offer === 'loading'} onPress={() => void watchForHint()} testID="watch" />
+                  <Chunky tone="gold" font="black" size={19} height={54} radius={20} label="No, thanks" disabled={s.offer === 'loading'} onPress={() => set({ offer: null })} testID="no-video" />
+                </Sheet>
+              </>
             )}
             {paused && (s.phase === 'play' || s.phase === 'intro') && (
               <>
@@ -460,7 +522,7 @@ function ItemArt({ id, rot, xml }: { id: ItemId; rot: boolean; xml: string }) {
   return <Art xml={xml} box={`-24 -70 ${W} ${H}`} w={W} h={H} style={{ position: 'absolute', left: -24, top: -70 }} />;
 }
 
-function Bag({ x, y, bag, play: { phase, placed, fresh, ghost }, res, level, colors, lift, still }: {
+function Bag({ x, y, bag, play: { phase, placed, fresh, ghost, tip }, res, level, colors, lift, still }: {
   x: number; y: number; bag: number; play: Play; res: Check; level: Order['level']; colors: BagColors; lift: Animated.Value; still: boolean;
 }) {
   const w = level.cols * CELL, h = level.rows * CELL, broken = phase === 'broken', ripped = broken && res.heavy.includes(bag);
@@ -475,7 +537,7 @@ function Bag({ x, y, bag, play: { phase, placed, fresh, ghost }, res, level, col
         { rotate: lift.interpolate({ inputRange: [0, 0.1, 0.35, 0.55, 0.75, 0.9, 1], outputRange: ['0deg', '0deg', '-3deg', '3deg', '-2.5deg', '0deg', '0deg'] }) },
       ] }}>
         <Art xml={xml} box={`-40 -72 ${w + 80} ${h + 116}`} w={w + 80} h={h + 116} style={{ position: 'absolute', left: -40, top: -72 }} />
-        {ghost?.bag === bag && <GhostBox ghost={ghost} level={level} still={still} />}
+        {ghost?.bag === bag && <SpotBox spot={ghost} level={level} />}
         {placed.filter((p) => p.bag === bag).map((p, k) => {
           const id = level.items[p.i], item = ITEMS[id], s = size(id, p.rot);
           const melt = res.hot.includes(p.i), warm = res.warm.includes(p.i), stuck = res.stuck.includes(p.i), hurt = res.crushed.includes(p.i);
@@ -501,20 +563,42 @@ function Bag({ x, y, bag, play: { phase, placed, fresh, ghost }, res, level, col
             </View>
           );
         })}
+        {tip?.spot.bag === bag && <Moving still={still} loop ms={900} path={{ opacity: [1, 0.45, 1] }} style={{ position: 'absolute', left: 0, top: 0 }}><SpotBox spot={tip.spot} level={level} tip /></Moving>}
       </Animated.View>
     </>
   );
 }
 
-function GhostBox({ ghost, level, still }: { ghost: Ghost; level: Order['level']; still: boolean }) {
-  const s = size(level.items[ghost.i], ghost.rot), blocked = ghost.row < 0, w = s.w * CELL, h = s.h * CELL;
-  const top = blocked ? -12 : level.rows * CELL - (ghost.row + s.h) * CELL;
+/** The dashed box where an item would land, or yellow where the hint points. */
+function SpotBox({ spot, level, tip }: { spot: Placed; level: Order['level']; tip?: boolean }) {
+  const s = size(level.items[spot.i], spot.rot), blocked = spot.row < 0, w = s.w * CELL, h = s.h * CELL;
+  const [fill, line] = tip ? ['#ffd23c', '#ffe37a'] : blocked ? ['#ff4b3e', '#ffd9d2'] : ['#fff', '#fff'];
   return (
-    <Moving key={ghost.hint ? 'hint' : 'aim'} still={still || !ghost.hint} loop ms={800} path={{ opacity: ghost.hint ? [1, 0.35, 1] : [1, 1] }}
-      style={{ position: 'absolute', left: ghost.col * CELL, top }}>
-      <Art xml={`<rect x="3" y="3" width="${w - 6}" height="${h - 6}" rx="12" fill="${blocked ? '#ff4b3e' : '#fff'}" fill-opacity="0.28" stroke="${blocked ? '#ffd9d2' : '#fff'}" stroke-width="3" stroke-dasharray="9 7"/>`}
-        box={`0 0 ${w} ${h}`} w={w} h={h} />
-    </Moving>
+    <Art xml={`<rect x="3" y="3" width="${w - 6}" height="${h - 6}" rx="12" fill="${fill}" fill-opacity="0.28" stroke="${line}" stroke-width="${tip ? 5 : 3}" stroke-dasharray="9 7"/>`}
+      box={`0 0 ${w} ${h}`} w={w} h={h} style={{ position: 'absolute', left: spot.col * CELL, top: blocked ? -12 : level.rows * CELL - (spot.row + s.h) * CELL }} />
+  );
+}
+
+/** Plays the hinted move over and over: a hand carries the item from the belt over the bag and down to its place, or back out. */
+function TipDemo({ tip: { spot, out }, id, slot, bagLeft, bagTop, still }: {
+  tip: Tip; id: ItemId; slot: { x: number; w: number }; bagLeft: number; bagTop: number; still: boolean;
+}) {
+  const s = size(id, spot.rot), w = s.w * CELL, h = s.h * CELL, x = bagLeft + spot.col * CELL, y = FLOOR - (spot.row + s.h) * CELL;
+  const box = { position: 'absolute', left: x, top: y, width: w, height: h } as const;
+  const picture = <ItemArt id={id} rot={spot.rot} xml={drawItem(id, spot.rot)} />;
+  if (still) return out ? null : <View pointerEvents="none" testID="tip" style={[box, { opacity: 0.75 }]}>{picture}</View>;
+  const small = Math.min((slot.w - 8) / w, 50 / h), dx = slot.x + slot.w / 2 - x - w / 2, dy = 700 - y - h / 2, over = Math.min(-16, bagTop - 14 - h - y);
+  // Belt, picked up, over the bag, a short stop, down in its place, and a rest there.
+  const path = out
+    ? { at: [0, 0.2, 0.42, 0.75, 0.92, 1], x: [0, 0, 0, dx, dx, dx], y: [0, 0, over, dy, dy, dy], scale: [1, 1.08, 1, small, small, small], opacity: [1, 1, 1, 1, 1, 0] }
+    : { at: [0, 0.08, 0.16, 0.46, 0.54, 0.7, 0.92, 1], x: [dx, dx, dx, 0, 0, 0, 0, 0], y: [dy, dy, dy - 12, over, over, 0, 0, 0], scale: [small, small, small * 1.2, 1, 1, 1, 1, 1], opacity: [0, 1, 1, 1, 1, 1, 1, 0] };
+  return (
+    <View pointerEvents="none" testID="tip" style={box}>
+      <Moving still={false} loop ms={2800} origin="50% 50%" path={path} style={{ width: w, height: h }}>
+        {picture}
+        <Art xml={HAND} box="-4 -6 52 68" w={52} h={68} style={{ position: 'absolute', left: w / 2 - 12, top: h / 2 - 4 }} />
+      </Moving>
+    </View>
   );
 }
 
@@ -536,6 +620,7 @@ export function StarPill({ stars, edge }: { stars: number; edge: string }) {
 
 const UNDO = '<path d="M13 6L5 14l8 8M6 14h14a8 8 0 0 1 0 16h-6" fill="none" stroke="#1f5f66" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>';
 const BULB = '<path d="M17 2a13 13 0 0 1 7 24v3H10v-3a13 13 0 0 1 7 -24Z" fill="#fff" stroke="#7a4b00" stroke-width="3.5"/><path d="M12 34h10" stroke="#7a4b00" stroke-width="4" stroke-linecap="round"/>';
+const VIDEO = '<path d="M4 2L12 7L4 12Z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>';
 const HAND = '<path d="M10 4a7 7 0 0 1 14 0v20l14 3q9 3 8 12l-3 18H16L2 38q-3 -8 5 -9l3 3Z" fill="#fff" stroke="#123f42" stroke-width="3.5" stroke-linejoin="round"/>';
 
 const styles = StyleSheet.create({

@@ -46,7 +46,9 @@ The current configuration uses Google's sample app IDs and test ad units. On a n
 
 - A successfully watched Daily Bonus ad gives 25 coins once per local calendar day. Closing or failing to load the ad preserves the claim.
 - Bag Studio sells bag styles for coins or for a rewarded ad.
-- Every third order won for the first time can show an interstitial when the player chooses Next customer. Orders remain playable if the ad is unavailable. Replays do not advance the counter.
+- Every second order won for the first time shows an interstitial when the player chooses Next customer. An ad that is not ready stays due for the next order. Replays do not advance the counter.
+- With no hints left, the hint button offers a rewarded video for 1 more hint. Closing it early gives nothing, and the order stays as it was.
+- In Expo Go, a message takes the place of each full-screen ad while developing.
 
 Before a revenue build, configure the production AdMob app and ad-unit IDs, add the applicable consent flow and Play Console disclosures, and confirm ad behavior on the signed Android build.
 

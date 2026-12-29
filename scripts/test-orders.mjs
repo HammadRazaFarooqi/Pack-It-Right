@@ -13,7 +13,7 @@ registerHooks({
 const { LEVELS, PER_SHOP } = await import('../src/domain/levels.ts');
 const { ANSWERS } = await import('../src/domain/answers.ts');
 const { ITEMS } = await import('../src/domain/items.ts');
-const { check, landing, hintFor, isFree } = await import('../src/domain/rules.ts');
+const { check, landing, hintFor, isFree, takeOut } = await import('../src/domain/rules.ts');
 const { getOrder, customerOf, luck } = await import('../src/domain/endless.ts');
 
 // Every order: the stored answer drops legally, finishes safely, and hints alone finish the order.
@@ -33,6 +33,27 @@ function prove({ number, level, answer }) {
     hinted.push(hint);
   }
   assert(check(level, hinted).ok, `order ${number}: hints do not finish it`);
+}
+
+// From a badly packed bag, doing only what the hint says must still finish the order.
+for (let number = 1; number <= LEVELS.length; number++) {
+  const { level, answer } = getOrder(number);
+  let placed = [], steps = 0;
+  for (let i = 0; i < 3; i++) { // pack the first three items as far left as they go
+    for (let col = 0; col < level.cols; col++) {
+      const row = landing(level, placed, i, 0, col, false);
+      if (row >= 0) { placed.push({ i, bag: 0, col, row, rot: false }); break; }
+    }
+  }
+  while (placed.length < level.items.length || !check(level, placed).ok) {
+    assert(++steps < 40, `order ${number}: hints go round in circles`);
+    const now = check(level, placed), broken = now.crushed.length || now.soapy.length || now.hot.length || now.stuck.length;
+    const next = broken ? undefined : hintFor(level, answer, placed);
+    if (next) { placed = [...placed, next]; continue; }
+    const out = takeOut(level, answer, placed);
+    assert(out && isFree(level, placed, out), `order ${number}: nothing to take out`);
+    placed = placed.filter((p) => p !== out);
+  }
 }
 
 assert.equal(LEVELS.length, PER_SHOP * 3);
@@ -147,7 +168,7 @@ assert.equal(cleanPrintText('🍎⭐x', 2), '🍎⭐');
 assert.equal(canClaimDailyBonus('2026-12-01', '2026-12-01'), false);
 assert.equal(canClaimDailyBonus('2026-12-01', '2026-11-30'), false);
 assert.equal(canClaimDailyBonus('2026-12-01', '2026-12-02'), true);
-assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].filter(interstitialDue), [3, 6]);
+assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].filter(interstitialDue), [2, 4, 6]);
 assert.equal(applyCustomBagColor(wallet, '#nothex'), wallet);
 assert.equal(normalizeBagColor(' 2cffee '), '#2CFFEE');
 const custom = applyCustomBagColor(wallet, '2cffee');

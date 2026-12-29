@@ -110,15 +110,32 @@ export function solve(level: Level, start: Placed[], cap = 400000): Placed[] | n
 
 /** The next drop to suggest, or undefined when the bag has to be changed first. */
 export function hintFor(level: Level, answer: number[][], placed: Placed[]): Placed | undefined {
-  const rest: Placed[] = answer.map(([i, bag, col, row, rot]) => ({ i, bag, col, row, rot: !!rot }));
-  const onTrack = placed.every((p) => {
-    const k = rest.findIndex((r) => level.items[r.i] === level.items[p.i]
-      && r.bag === p.bag && r.col === p.col && r.row === p.row && r.rot === p.rot);
-    if (k >= 0) rest.splice(k, 1);
-    return k >= 0;
-  });
-  if (!onTrack) return solve(level, placed, 6000)?.[0];
+  const { rest, wrong } = compare(level, answer, placed);
+  if (wrong.length) return solve(level, placed, HINT_CAP)?.[0];
   const next = rest[0];
   if (!next) return undefined;
   return { ...next, i: level.items.findIndex((id, i) => id === level.items[next.i] && !placed.some((p) => p.i === i)) };
+}
+
+/** The item to take out of a bag that can no longer be finished: the only one in the way, or else one the known answer has elsewhere. */
+export function takeOut(level: Level, answer: number[][], placed: Placed[]): Placed | undefined {
+  const free = placed.filter((p) => isFree(level, placed, p)), { wrong } = compare(level, answer, placed);
+  const under = (p: Placed): boolean => wrong.includes(p) || placed.some((o) => o !== p && rests(level, p, o) > 0 && under(o));
+  const order = [...free.filter(under), ...free.filter((p) => !under(p))];
+  return order.find((p) => solve(level, placed.filter((o) => o !== p), HINT_CAP / 4)) ?? order[0];
+}
+
+// Keeps the search short enough for a slow phone.
+const HINT_CAP = 400;
+
+/** The part of the known answer still to do, and the packed items it has somewhere else. */
+function compare(level: Level, answer: number[][], placed: Placed[]) {
+  const rest: Placed[] = answer.map(([i, bag, col, row, rot]) => ({ i, bag, col, row, rot: !!rot }));
+  const wrong = placed.filter((p) => {
+    const k = rest.findIndex((r) => level.items[r.i] === level.items[p.i]
+      && r.bag === p.bag && r.col === p.col && r.row === p.row && r.rot === p.rot);
+    if (k >= 0) rest.splice(k, 1);
+    return k < 0;
+  });
+  return { rest, wrong };
 }

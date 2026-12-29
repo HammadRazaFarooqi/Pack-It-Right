@@ -20,7 +20,8 @@ import { ShopOpening } from './src/components/ShopOpening';
 import { WinScreen } from './src/components/WinScreen';
 import type { Win } from './src/components/WinScreen';
 import { pageOf, shopFor, SHOPS } from './src/components/art/shops';
-import { adsSdk, showCheckoutInterstitial, showRewarded } from './src/services/ads';
+import { showCheckoutInterstitial, showRewarded } from './src/services/ads';
+import type { RewardResult } from './src/services/ads';
 import { soundEngine } from './src/services/feedback';
 import { loadOrder, loadProgress, saveOrder, saveProgress } from './src/services/storage';
 
@@ -87,7 +88,7 @@ function Game() {
     const sub = AppState.addEventListener('change', (state) => {
       soundEngine.setForeground(state === 'active');
       if (state === 'active') setToday(localDay());
-      else if (inGame) setPaused(true);
+      else if (inGame && !adLock.current) setPaused(true); // a hint video also hides the game
     });
     return () => sub.remove();
   }, [inGame]);
@@ -95,8 +96,9 @@ function Game() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen.name === 'home') return false;
+      if (adLock.current) return true;
       if (inGame) setPaused((was) => !was);
-      else if (!adLock.current) setScreen({ name: 'home' });
+      else setScreen({ name: 'home' });
       return true;
     });
     return () => sub.remove();
@@ -109,7 +111,8 @@ function Game() {
 
   const finishOrder = (order: Order, fails: number) => {
     const { progress: next, earned, gain } = applyWin(progress, order.number, fails);
-    adDue.current = next.completedCheckouts > progress.completedCheckouts && interstitialDue(next.completedCheckouts);
+    // An ad that could not be shown yet stays due.
+    adDue.current ||= next.completedCheckouts > progress.completedCheckouts && interstitialDue(next.completedCheckouts);
     savedOrder.current = null;
     void saveOrder(null);
     setProgress(next);
@@ -124,8 +127,7 @@ function Game() {
     setAdBusy(true);
     try {
       if (adDue.current) {
-        adDue.current = false;
-        await showCheckoutInterstitial();
+        adDue.current = !(await showCheckoutInterstitial());
       }
     } finally {
       adLock.current = false;
@@ -135,33 +137,33 @@ function Game() {
     else play(number, progress.stars, true);
   };
 
-  const runReward = async (grant: (current: PlayerProgress) => PlayerProgress) => {
-    if (adLock.current) return;
-    if (!adsSdk) {
-      Alert.alert('Native test build needed', 'Expo Go can run the game. To load AdMob test ads, open the installed Pack It Right Android build.');
-      return;
-    }
+  const watchVideo = async (): Promise<RewardResult> => {
+    if (adLock.current) return 'unavailable';
     adLock.current = true;
     setAdBusy(true);
     try {
-      const result = await showRewarded();
-      if (result === 'earned') setProgress(grant);
-      if (result === 'unavailable') Alert.alert('Ad unavailable', 'Please try again in a moment.');
+      return await showRewarded();
     } catch {
-      Alert.alert('Ad unavailable', 'Please try again in a moment.');
+      return 'unavailable';
     } finally {
       adLock.current = false;
       setAdBusy(false);
     }
+  };
+  const runReward = async (grant: (current: PlayerProgress) => PlayerProgress) => {
+    if (adLock.current) return;
+    const result = await watchVideo();
+    if (result === 'earned') setProgress(grant);
+    if (result === 'unavailable') Alert.alert('No video right now', 'Please try again in a moment.');
   };
 
   const claimDaily = () => {
     const day = localDay();
     setToday(day);
     if (!canClaimDailyBonus(progress.dailyBonusDay, day)) return;
-    Alert.alert('Daily bonus', `Watch a rewarded ad to earn ${DAILY_BONUS_COINS} coins.`, [
+    Alert.alert('Daily bonus', `Watch a video to get ${DAILY_BONUS_COINS} free coins.`, [
       { text: 'Later', style: 'cancel' },
-      { text: 'Watch ad', onPress: () => void runReward((prev) => canClaimDailyBonus(prev.dailyBonusDay, day)
+      { text: 'Watch video', onPress: () => void runReward((prev) => canClaimDailyBonus(prev.dailyBonusDay, day)
         ? { ...prev, dailyBonusDay: day, coins: prev.coins + DAILY_BONUS_COINS } : prev) },
     ]);
   };
@@ -201,7 +203,7 @@ function Game() {
         )}
         {ready && screen.name === 'game' && (
           <GameScreen key={screen.id} order={screen.order} save={screen.save} progress={progress} paused={paused} onPause={setPaused}
-            onSave={keepOrder} onWin={(fails) => finishOrder(screen.order, fails)} onHome={() => setScreen({ name: 'home' })} onSettings={() => setShowSettings(true)} />
+            onWatchVideo={watchVideo} onSave={keepOrder} onWin={(fails) => finishOrder(screen.order, fails)} onHome={() => setScreen({ name: 'home' })} onSettings={() => setShowSettings(true)} />
         )}
         {ready && screen.name === 'win' && (
           <WinScreen order={screen.order} win={screen.win} progress={progress} busy={adBusy} onNext={() => void nextOrder(screen.order.number)}

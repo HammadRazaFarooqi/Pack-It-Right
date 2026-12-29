@@ -33,8 +33,9 @@ export function canClaimDailyBonus(lastDay: string, today = localDay()) {
   return today > lastDay;
 }
 
+/** A full-screen ad follows every second newly completed order. */
 export function interstitialDue(completed: number) {
-  return completed > 0 && completed % 3 === 0;
+  return completed > 0 && completed % 2 === 0;
 }
 
 export function applyBagExtra(current: PlayerProgress, id: BagExtraId): PlayerProgress {
