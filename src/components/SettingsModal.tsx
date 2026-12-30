@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { expo } from '../../app.json';
 import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react-native';
 import type { SettingsState } from '../domain/progress';
+import { hasAdChoices, showAdChoices } from '../services/ads';
 
 const LEGAL_SITE = 'https://pack-it-right-legal.vercel.app';
 
@@ -27,6 +28,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateSettings,
   onClose,
 }) => {
+  const [adChoices, setAdChoices] = useState(false);
+  useEffect(() => { if (visible) void hasAdChoices().then(setAdChoices); }, [visible]);
+  const changeAdChoices = async () => {
+    if (!(await showAdChoices())) Alert.alert('Could not open ad choices', 'Please check your internet and try again.');
+  };
+
   const toggle = (key: keyof SettingsState) => {
     onUpdateSettings({
       ...settings,
@@ -91,6 +98,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <View style={styles.links}>
               <LegalLink label="Privacy Policy" page="privacy" />
               <LegalLink label="Terms & Conditions" page="terms" />
+              {adChoices && (
+                <Pressable onPress={() => void changeAdChoices()} accessibilityRole="button" testID="ad-choices" style={styles.link}>
+                  <Text style={styles.linkText}>Ad choices</Text>
+                </Pressable>
+              )}
             </View>
             <Text style={styles.creditName}>Developed by Agile Byte Solutions</Text>
             <Text style={styles.creditVersion}>Version {expo.version}</Text>

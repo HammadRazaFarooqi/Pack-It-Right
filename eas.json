@@ -8,6 +8,10 @@
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" }
+    },
+    "production": {
+      "env": { "EXPO_PUBLIC_REAL_ADS": "true" },
+      "android": { "buildType": "app-bundle" }
     }
   }
 }

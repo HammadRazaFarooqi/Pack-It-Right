@@ -14,7 +14,7 @@ const { LEVELS, PER_SHOP } = await import('../src/domain/levels.ts');
 const { ANSWERS } = await import('../src/domain/answers.ts');
 const { ITEMS } = await import('../src/domain/items.ts');
 const { check, landing, hintFor, isFree, takeOut } = await import('../src/domain/rules.ts');
-const { getOrder, customerOf, luck } = await import('../src/domain/endless.ts');
+const { getOrder, customerOf, isFair, luck } = await import('../src/domain/endless.ts');
 
 // Every order: the stored answer drops legally, finishes safely, and hints alone finish the order.
 function prove({ number, level, answer }) {
@@ -54,6 +54,13 @@ for (let number = 1; number <= LEVELS.length; number++) {
     assert(out && isFree(level, placed, out), `order ${number}: nothing to take out`);
     placed = placed.filter((p) => p !== out);
   }
+}
+
+// Someone who only avoids mistakes the bag already shows wins every shop order now and then.
+for (const [k, level] of LEVELS.entries()) {
+  let seed = k + 1;
+  const random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+  assert(isFair(level, random, 1, 1500), `order ${k + 1}: careful play never wins`);
 }
 
 assert.equal(LEVELS.length, PER_SHOP * 3);

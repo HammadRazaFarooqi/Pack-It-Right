@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { adsSdk, initializeAds, testAdOptions } from '../services/ads';
+import { AD_UNITS, adsSdk, initializeAds } from '../services/ads';
 
 export function HomeBanner() {
   const { width, height } = useWindowDimensions();
@@ -28,10 +28,9 @@ function AdaptiveBanner({ width }: { width: number }) {
   return (
     <View style={!loaded && styles.pending} pointerEvents={loaded ? 'auto' : 'none'}>
       <sdk.BannerAd
-        unitId={sdk.TestIds.ADAPTIVE_BANNER}
+        unitId={AD_UNITS.banner}
         size={sdk.BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
         width={width}
-        requestOptions={testAdOptions}
         onAdLoaded={() => setLoaded(true)}
         onAdFailedToLoad={() => setLoaded(false)}
       />

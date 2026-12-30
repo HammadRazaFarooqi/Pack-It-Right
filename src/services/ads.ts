@@ -4,7 +4,15 @@ import type * as GoogleMobileAds from 'react-native-google-mobile-ads';
 // Expo Go has no AdMob native SDK. The rest of the game runs normally there.
 export const adsSdk: typeof GoogleMobileAds | null = TurboModuleRegistry.get('RNGoogleMobileAdsModule')
   ? require('react-native-google-mobile-ads') as typeof GoogleMobileAds : null;
-export const testAdOptions = { requestNonPersonalizedAdsOnly: true };
+
+// Real ads only in the store build (eas.json, profile production). Tapping real ads while testing can close the AdMob account.
+const REAL_ADS = process.env.EXPO_PUBLIC_REAL_ADS === 'true';
+const unit = (test: string | undefined, real: string) => REAL_ADS ? `ca-app-pub-1635641404971716/${real}` : test ?? '';
+export const AD_UNITS = {
+  banner: unit(adsSdk?.TestIds.ADAPTIVE_BANNER, '9086109251'),
+  interstitial: unit(adsSdk?.TestIds.INTERSTITIAL, '3456653250'),
+  rewarded: unit(adsSdk?.TestIds.REWARDED, '8704488381'),
+};
 
 export type RewardResult = 'earned' | 'closed' | 'unavailable';
 
@@ -21,20 +29,44 @@ let rewardAd: GoogleMobileAds.RewardedAd | undefined;
 let interstitialAd: GoogleMobileAds.InterstitialAd | undefined;
 let showing = false;
 
+/** Asks for consent where the law wants it, then starts the ads. False when ads are not allowed or could not start. */
 export function initializeAds() {
   const sdk = adsSdk;
   if (!sdk) return Promise.resolve(false);
-  initialized ??= sdk.default().initialize().then(() => {
-    rewardAd = sdk.RewardedAd.createForAdRequest(sdk.TestIds.REWARDED, testAdOptions);
-    interstitialAd = sdk.InterstitialAd.createForAdRequest(sdk.TestIds.INTERSTITIAL, testAdOptions);
-    rewardAd.load();
-    interstitialAd.load();
-    return true;
-  }).catch(() => {
-    initialized = undefined;
-    return false;
+  initialized ??= startAds(sdk).catch(() => false).then((ok) => {
+    if (!ok) initialized = undefined; // try again later
+    return ok;
   });
   return initialized;
+}
+
+async function startAds(sdk: typeof GoogleMobileAds) {
+  // Without internet, the answer given earlier still counts.
+  const consent = await sdk.AdsConsent.gatherConsent().catch(() => sdk.AdsConsent.getConsentInfo());
+  if (!consent.canRequestAds) return false;
+  await sdk.default().setRequestConfiguration({ maxAdContentRating: sdk.MaxAdContentRating.PG });
+  await sdk.default().initialize();
+  rewardAd = sdk.RewardedAd.createForAdRequest(AD_UNITS.rewarded);
+  interstitialAd = sdk.InterstitialAd.createForAdRequest(AD_UNITS.interstitial);
+  rewardAd.load();
+  interstitialAd.load();
+  return true;
+}
+
+/** True where players must be able to change their consent later. Settings then shows a button for it. */
+export async function hasAdChoices(): Promise<boolean> {
+  if (!adsSdk) return false;
+  const info = await adsSdk.AdsConsent.getConsentInfo().catch(() => null);
+  return info?.privacyOptionsRequirementStatus === adsSdk.AdsConsentPrivacyOptionsRequirementStatus.REQUIRED;
+}
+
+export async function showAdChoices(): Promise<boolean> {
+  try {
+    await adsSdk?.AdsConsent.showPrivacyOptionsForm();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let waitingForReward = false;

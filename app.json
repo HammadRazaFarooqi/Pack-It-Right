@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Pack It Right: Grocery Bag Challenge",
+    "name": "Pack It Right",
     "slug": "pack-it-right-grocery-bag",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,6 +8,12 @@
     "backgroundColor": "#17a99c",
     "android": {
       "package": "com.packitright.grocerybag",
+      "versionCode": 1,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/branding/adaptive-icon.png",
         "backgroundImage": "./assets/branding/adaptive-background.png",
@@ -31,7 +37,7 @@
       [
         "react-native-google-mobile-ads",
         {
-          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+          "androidAppId": "ca-app-pub-1635641404971716~5759382967",
           "iosAppId": "ca-app-pub-3940256099942544~1458002511",
           "delayAppMeasurementInit": true
         }

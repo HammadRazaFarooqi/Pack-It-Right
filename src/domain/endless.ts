@@ -10,7 +10,8 @@ export interface Order { number: number; level: Level; answer: number[][] }
 
 /*
  * Orders after the 45 written ones. Each is built backwards from a finished, safe bag, so it always has an answer.
- * Then it is packed at random many times: if that works too often, the order is too easy and another one is tried.
+ * Then it is packed many times, at random and with care: if the first works too often or the second hardly ever,
+ * the order is too easy or too hard and another one is tried.
  */
 
 const POOLS: ItemId[][] = [
@@ -93,6 +94,27 @@ export function luck(level: Level, random: () => number, tries = 40): number {
     if (placed.length === level.items.length && check(level, placed).ok) wins++;
   }
   return wins / tries;
+}
+
+/** Whether a player who only avoids mistakes the bag already shows wins often enough. */
+export function isFair(level: Level, random: () => number, enough = 4, tries = 100): boolean {
+  for (let t = 0, wins = 0; t < tries; t++) {
+    const placed: Placed[] = [], left = level.items.map((_, i) => i);
+    for (let moved = true; left.length && moved;) {
+      const drops = left.flatMap((i) => (ITEMS[level.items[i]].turns ? [false, true] : [false]).flatMap((rot) =>
+        Array.from({ length: level.cols * (level.bags ?? 1) }, (_, k) => ({ i, rot, bag: Math.floor(k / level.cols), col: k % level.cols }))));
+      moved = false;
+      for (const drop of shuffle(drops, random)) {
+        const row = landing(level, placed, drop.i, drop.bag, drop.col, drop.rot);
+        if (row < 0) continue;
+        placed.push({ ...drop, row });
+        if (check(level, placed).safe) { left.splice(left.indexOf(drop.i), 1); moved = true; break; }
+        placed.pop();
+      }
+    }
+    if (!left.length && check(level, placed).ok && ++wins === enough) return true;
+  }
+  return false;
 }
 
 function build(number: number, attempt: number): Order | null {
@@ -183,12 +205,13 @@ export function getOrder(number: number): Order {
   // Orders get stricter until about order 135. Every fifth order is a breather.
   const breather = number % 5 === 1, [low, high] = breather ? [0.08, 0.35] : [0, 0.2 - 0.12 * Math.min(1, (number - LEVELS.length) / 90)];
   let best: Order | null = null, nearest = 2;
-  for (let attempt = 0, built = 0; attempt < 60 && built < 8; attempt++) {
+  for (let attempt = 0, built = 0; attempt < 90 && built < 16; attempt++) {
     const order = build(number, attempt);
     if (!order) continue;
     built++;
     const chance = luck(order.level, randomFrom(number * 31 + attempt));
-    const off = Math.max(low - chance, chance - high, 0);
+    // Too easy or too hard for its place. Orders that careful play hardly ever solves come last.
+    const off = Math.max(low - chance, chance - high, 0) || (isFair(order.level, randomFrom(number * 17 + attempt)) ? 0 : 1);
     if (off < nearest) { best = order; nearest = off; }
     if (!off) break;
   }
